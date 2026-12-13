@@ -29,19 +29,30 @@ const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
 const db = getFirestore(app);
 
-const ytProvider = new GoogleAuthProvider();
-ytProvider.addScope("https://www.googleapis.com/auth/youtube.readonly");
+const googleProvider = new GoogleAuthProvider();
 
 const gate = document.getElementById("firebase-auth-gate");
 const errBox = document.getElementById("fb-auth-error");
 const accountBtn = document.getElementById("fb-account-btn");
 
+function revealAppShell() {
+  if (gate) gate.classList.add("hidden");
+  const shell = document.getElementById("app-shell");
+  const player = document.getElementById("player-bar");
+  const mobileNav = document.getElementById("mobile-nav");
+  if (shell) shell.classList.remove("hidden");
+  if (player) player.classList.remove("hidden");
+  if (mobileNav) mobileNav.classList.remove("hidden");
+}
+
 function showError(msg) {
+  if (!errBox) return;
   errBox.textContent = msg;
   errBox.classList.remove("hidden");
 }
 
 function clearError() {
+  if (!errBox) return;
   errBox.textContent = "";
   errBox.classList.add("hidden");
 }
@@ -72,7 +83,7 @@ async function pushUserData(uid) {
     const backup = {};
     for (let i = 0; i < localStorage.length; i++) {
       const k = localStorage.key(i);
-      if (k && k !== "yt_access_token") {
+      if (k) {
         backup[k] = localStorage.getItem(k);
       }
     }
@@ -90,72 +101,89 @@ async function pushUserData(uid) {
 const origSetItem = localStorage.setItem.bind(localStorage);
 localStorage.setItem = (k, v) => {
   origSetItem(k, v);
-  if (auth.currentUser && k !== "yt_access_token") {
+  if (auth.currentUser) {
     clearTimeout(window.__kzSyncDebounce);
-    window.__kzSyncDebounce = setTimeout(() => pushUserData(auth.currentUser.uid), 1500);
+    window.__kzSyncDebounce = setTimeout(() => pushUserData(auth.currentUser.uid), 1000);
   }
 };
 
 onAuthStateChanged(auth, async (user) => {
   if (user) {
-    gate.classList.add("hidden");
-    const label = user.displayName || user.email?.split("@")[0] || "Account";
-    accountBtn.textContent = `${label} · Logout`;
-    accountBtn.onclick = () => signOut(auth);
+    revealAppShell();
+    if (accountBtn) {
+      const label = user.displayName || user.email?.split("@")[0] || "Account";
+      accountBtn.textContent = `${label} · Logout`;
+      accountBtn.onclick = () => {
+        sessionStorage.removeItem("kzcord_synced_once");
+        signOut(auth);
+      };
+    }
     await pullUserData(user.uid);
     await pushUserData(user.uid);
   } else {
-    accountBtn.textContent = "Sign In";
-    accountBtn.onclick = () => {
-      clearError();
-      gate.classList.remove("hidden");
-    };
+    if (accountBtn) {
+      accountBtn.textContent = "Sign In";
+      accountBtn.onclick = () => {
+        clearError();
+        if (gate) gate.classList.remove("hidden");
+      };
+    }
     if (!sessionStorage.getItem("kzcord_guest_mode")) {
-      gate.classList.remove("hidden");
+      if (gate) gate.classList.remove("hidden");
+    } else {
+      revealAppShell();
     }
   }
 });
 
-document.getElementById("fb-yt-google-btn").onclick = async () => {
-  try {
-    clearError();
-    const result = await signInWithPopup(auth, ytProvider);
-    const cred = GoogleAuthProvider.credentialFromResult(result);
-    if (cred?.accessToken) {
-      origSetItem("yt_access_token", cred.accessToken);
+const ytBtn = document.getElementById("fb-yt-google-btn");
+if (ytBtn) {
+  ytBtn.onclick = async () => {
+    try {
+      clearError();
+      await signInWithPopup(auth, googleProvider);
+    } catch (e) {
+      showError(e.message);
     }
-  } catch (e) {
-    showError(e.message);
-  }
-};
+  };
+}
 
-document.getElementById("fb-auth-form").onsubmit = async (ev) => {
-  ev.preventDefault();
-  const email = document.getElementById("fb-email-input").value.trim();
-  const pass = document.getElementById("fb-password-input").value;
-  try {
-    clearError();
-    await signInWithEmailAndPassword(auth, email, pass);
-  } catch (e) {
-    showError(e.message);
-  }
-};
+const authForm = document.getElementById("fb-auth-form");
+if (authForm) {
+  authForm.onsubmit = async (ev) => {
+    ev.preventDefault();
+    const email = document.getElementById("fb-email-input").value.trim();
+    const pass = document.getElementById("fb-password-input").value;
+    try {
+      clearError();
+      await signInWithEmailAndPassword(auth, email, pass);
+    } catch (e) {
+      showError(e.message);
+    }
+  };
+}
 
-document.getElementById("fb-signup-btn").onclick = async () => {
-  const email = document.getElementById("fb-email-input").value.trim();
-  const pass = document.getElementById("fb-password-input").value;
-  if (!email || pass.length < 6) {
-    return showError("Valid email aur kam se kam 6 characters ka password dalein.");
-  }
-  try {
-    clearError();
-    await createUserWithEmailAndPassword(auth, email, pass);
-  } catch (e) {
-    showError(e.message);
-  }
-};
+const signupBtn = document.getElementById("fb-signup-btn");
+if (signupBtn) {
+  signupBtn.onclick = async () => {
+    const email = document.getElementById("fb-email-input").value.trim();
+    const pass = document.getElementById("fb-password-input").value;
+    if (!email || pass.length < 6) {
+      return showError("Valid email aur kam se kam 6 characters ka password dalein.");
+    }
+    try {
+      clearError();
+      await createUserWithEmailAndPassword(auth, email, pass);
+    } catch (e) {
+      showError(e.message);
+    }
+  };
+}
 
-document.getElementById("fb-guest-btn").onclick = () => {
-  sessionStorage.setItem("kzcord_guest_mode", "true");
-  gate.classList.add("hidden");
-};
+const guestBtn = document.getElementById("fb-guest-btn");
+if (guestBtn) {
+  guestBtn.onclick = () => {
+    sessionStorage.setItem("kzcord_guest_mode", "true");
+    revealAppShell();
+  };
+}

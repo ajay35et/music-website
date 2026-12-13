@@ -1940,6 +1940,54 @@ function getGreeting() {
   return 'Good evening';
 }
 
+function createYtLibrarySection() {
+  const box = el('section', { className: 'yt-lib' });
+  const note = (text) => el('p', { className: 'section-subtitle', textContent: text });
+  const paint = async () => {
+    let st;
+    try { st = await apiFetch('/api/yt/status'); } catch { return; }
+    if (!box.isConnected) return;
+    box.replaceChildren();
+    if (st.status === 'connected') {
+      try {
+        const data = await apiFetch('/api/yt/library');
+        if (data.playlists?.length) {
+          box.appendChild(createHorizontalSection('Your YouTube Music playlists', 'From the connected account', data.playlists.map((p) => createCollectionCard(p, 'playlist'))));
+        } else {
+          box.appendChild(note('Connected, but no playlists were found in this account.'));
+        }
+      } catch { box.appendChild(note('Could not load your playlists. Try again later.')); }
+      if (!st.fromEnv) {
+        const out = el('div');
+        box.appendChild(el('button', { type: 'button', className: 'mood-chip', textContent: 'Keep me connected after restarts', onClick: async () => {
+          try {
+            const c = await apiFetch('/api/yt/credentials');
+            out.replaceChildren(
+              note('Copy this text, add it in Render > Environment as YT_OAUTH, then save. Do not share it with anyone.'),
+              el('textarea', { readOnly: true, rows: 4, value: c.credentials, style: 'width:100%' })
+            );
+          } catch (e) { out.replaceChildren(note(e.message || 'Could not get the token.')); }
+        } }));
+        box.appendChild(out);
+      }
+      return;
+    }
+    if (st.status === 'pending' && st.code) {
+      box.appendChild(note(`Open ${st.url || 'google.com/device'} and enter this code: ${st.code}`));
+      setTimeout(paint, 3000);
+      return;
+    }
+    if (st.error) box.appendChild(note(`Login problem: ${st.error}`));
+    if (!st.passwordSet) { box.appendChild(note('Set APP_PASSWORD on the server to enable YouTube Music login.')); return; }
+    box.appendChild(el('button', { type: 'button', className: 'mood-chip', textContent: 'Connect YouTube Music', onClick: async () => {
+      try { await apiFetch('/api/yt/login/start', { method: 'POST' }); } catch (e) { showToast(e.message || 'Could not start login.', true); }
+      paint();
+    } }));
+  };
+  setTimeout(paint, 0);
+  return box;
+}
+
 function renderHomeView() {
   const chipsRow = el('div', { className: 'chips-row', role: 'tablist', 'aria-label': 'Mood and genre picks' });
   for (const mood of MOOD_CHIPS) {
@@ -2015,6 +2063,8 @@ function renderHomeView() {
       )
     );
   }
+
+  dom.viewRoot.appendChild(createYtLibrarySection());
 }
 
 function renderSearchView() {

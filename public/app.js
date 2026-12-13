@@ -842,6 +842,8 @@ function playTrackAt(index, autoplay = true) {
 
   dom.audio.src = buildStreamUrl(track.id);
   dom.audio.load();
+  clearTimeout(window.__kzStall);
+  window.__kzStall = setTimeout(() => { if (dom.audio.readyState < 3) dom.audio.dispatchEvent(new Event('error')); }, 25000);
 
   dom.playerCurrentTime.textContent = '0:00';
   dom.mfpCurrentTime.textContent = '0:00';
@@ -2460,3 +2462,5 @@ async function boot() {
 }
 
 boot();
+
+dom.audio.addEventListener('playing', () => clearTimeout(window.__kzStall));

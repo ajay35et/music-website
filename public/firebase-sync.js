@@ -29,7 +29,6 @@ const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
 const db = getFirestore(app);
 
-// Google + YouTube Music Read-Only Scope
 const ytProvider = new GoogleAuthProvider();
 ytProvider.addScope("https://www.googleapis.com/auth/youtube.readonly");
 
@@ -47,7 +46,6 @@ function clearError() {
   errBox.classList.add("hidden");
 }
 
-// Firestore se user ki saved playlists / liked songs restore karein
 async function pullUserData(uid) {
   try {
     const snap = await getDoc(doc(db, "users", uid));
@@ -69,7 +67,6 @@ async function pullUserData(uid) {
   }
 }
 
-// localStorage ke liked songs aur playlists ko Firestore par save karein
 async function pushUserData(uid) {
   try {
     const backup = {};
@@ -90,7 +87,6 @@ async function pushUserData(uid) {
   }
 }
 
-// Intercept localStorage updates to auto-sync to Firestore
 const origSetItem = localStorage.setItem.bind(localStorage);
 localStorage.setItem = (k, v) => {
   origSetItem(k, v);
@@ -100,7 +96,6 @@ localStorage.setItem = (k, v) => {
   }
 };
 
-// Startup Auth State Listener
 onAuthStateChanged(auth, async (user) => {
   if (user) {
     gate.classList.add("hidden");
@@ -121,7 +116,6 @@ onAuthStateChanged(auth, async (user) => {
   }
 });
 
-// 1. Continue with YouTube Music (Google OAuth)
 document.getElementById("fb-yt-google-btn").onclick = async () => {
   try {
     clearError();
@@ -135,7 +129,6 @@ document.getElementById("fb-yt-google-btn").onclick = async () => {
   }
 };
 
-// 2. Email Login
 document.getElementById("fb-auth-form").onsubmit = async (ev) => {
   ev.preventDefault();
   const email = document.getElementById("fb-email-input").value.trim();
@@ -148,7 +141,6 @@ document.getElementById("fb-auth-form").onsubmit = async (ev) => {
   }
 };
 
-// 3. Email Sign Up
 document.getElementById("fb-signup-btn").onclick = async () => {
   const email = document.getElementById("fb-email-input").value.trim();
   const pass = document.getElementById("fb-password-input").value;
@@ -163,7 +155,6 @@ document.getElementById("fb-signup-btn").onclick = async () => {
   }
 };
 
-// 4. Guest Skip
 document.getElementById("fb-guest-btn").onclick = () => {
   sessionStorage.setItem("kzcord_guest_mode", "true");
   gate.classList.add("hidden");

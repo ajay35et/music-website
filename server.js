@@ -650,6 +650,13 @@ function isAllowedMediaUrl(rawUrl) {
   }
 }
 
+// Fail fast instead of hanging forever when YouTube does not answer
+function withTimeout(promise, ms, label) {
+  let t;
+  const timeout = new Promise((_, rej) => { t = setTimeout(() => rej(new Error(`${label} timed out after ${ms / 1000}s`)), ms); });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(t));
+}
+
 async function resolveAudioStream(videoId, forceRefresh = false) {
   const now = Date.now();
   if (!forceRefresh) {
@@ -666,18 +673,18 @@ async function resolveAudioStream(videoId, forceRefresh = false) {
   }
 
   const promise = (async () => {
-    const yt = await getInnertube();
+    const yt = await withTimeout(getInnertube(), 20000, 'InnerTube startup');
     const errors = [];
 
     // 1. Try preferred mp4 audio format across clients in order: IOS, ANDROID, TV, WEB
     for (const client of CLIENTS_ORDER) {
       try {
-        const format = await yt.getStreamingData(videoId, {
+        const format = await withTimeout(yt.getStreamingData(videoId, {
           type: 'audio',
           quality: 'best',
           format: 'mp4',
           client
-        });
+        }), 9000, `${client}`);
         if (format?.url && isAllowedMediaUrl(format.url)) {
           const entry = {
             url: format.url,
@@ -696,11 +703,11 @@ async function resolveAudioStream(videoId, forceRefresh = false) {
     // 2. Secondary attempt: allow any audio codec/container (e.g. webm/opus) across clients
     for (const client of CLIENTS_ORDER) {
       try {
-        const format = await yt.getStreamingData(videoId, {
+        const format = await withTimeout(yt.getStreamingData(videoId, {
           type: 'audio',
           quality: 'best',
           client
-        });
+        }), 9000, `${client}`);
         if (format?.url && isAllowedMediaUrl(format.url)) {
           const entry = {
             url: format.url,

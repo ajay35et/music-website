@@ -1,0 +1,21 @@
+{
+  "name": "kzcord",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Private ad-free music streaming web app powered by YouTube Music",
+  "type": "module",
+  "main": "server.js",
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node server.js",
+    "build": "node --check server.js && node --check public/app.js",
+    "lint": "node --check server.js && node --check public/app.js"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "youtubei.js": "^18.3.0"
+  }
+}

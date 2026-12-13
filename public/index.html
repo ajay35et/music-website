@@ -2,32 +2,6 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <script>
-      window.KZCORD_API_BASE = "https://music-website-3qz9.onrender.com";
-
-      // 1. Redirect all /api/* fetch requests to Render
-      const origFetch = window.fetch.bind(window);
-      window.fetch = (input, init) => {
-        if (typeof input === "string" && input.startsWith("/api/")) {
-          input = window.KZCORD_API_BASE + input;
-        }
-        return origFetch(input, init);
-      };
-
-      // 2. Redirect <audio src="/api/stream/..."> to Render
-      const origAudioSrcDesc = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, "src");
-      Object.defineProperty(HTMLMediaElement.prototype, "src", {
-        get() {
-          return origAudioSrcDesc.get.call(this);
-        },
-        set(val) {
-          if (typeof val === "string" && val.startsWith("/api/")) {
-            val = window.KZCORD_API_BASE + val;
-          }
-          return origAudioSrcDesc.set.call(this, val);
-        }
-      });
-    </script>
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>KZCORD — Redwave Music</title>
     <meta name="description" content="Private ad-free music streaming web app powered by YouTube Music with a Redwave dark red and black interface." />
@@ -46,44 +20,6 @@
     <link rel="stylesheet" href="/style.css" />
   </head>
   <body>
-    <!-- Startup Firebase + YouTube Music Login / Signup Popup -->
-    <div id="firebase-auth-gate" class="auth-gate hidden" role="dialog" aria-modal="true" aria-labelledby="fb-auth-title" style="z-index: 9999;">
-      <div class="auth-card">
-        <div class="brand-lockup auth-brand">
-          <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true">
-            <path d="M4 17c3-7 5-7 8 0s5 7 8 0 5-7 8 0" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" />
-          </svg>
-          <span class="brand-wordmark">Redwave</span>
-          <span class="brand-sub">KZCORD</span>
-        </div>
-        <h1 id="fb-auth-title" class="auth-heading">Sign in to KZCORD</h1>
-        <p class="auth-copy">YouTube Music account ya Email se login karke apni playlists aur liked songs cloud par sync karein.</p>
-
-        <button type="button" id="fb-yt-google-btn" class="btn-primary btn-full" style="margin-bottom: 14px; display: flex; align-items: center; justify-content: center; gap: 8px;">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-            <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 14.5v-9l6 4.5-6 4.5z"/>
-          </svg>
-          <span>Continue with YouTube Music</span>
-        </button>
-
-        <div style="text-align: center; font-size: 12px; opacity: 0.6; margin: 12px 0;">OR CONTINUE WITH EMAIL</div>
-
-        <form id="fb-auth-form" class="auth-form">
-          <input id="fb-email-input" type="email" class="text-input" placeholder="Email address" autocomplete="email" required />
-          <input id="fb-password-input" type="password" class="text-input" placeholder="Password (min 6 characters)" autocomplete="current-password" required />
-          <p id="fb-auth-error" class="auth-error hidden" role="alert"></p>
-          <div style="display: flex; gap: 10px;">
-            <button type="submit" id="fb-login-btn" class="btn-secondary" style="flex: 1;">Login</button>
-            <button type="button" id="fb-signup-btn" class="btn-primary" style="flex: 1;">Sign Up</button>
-          </div>
-        </form>
-
-        <button type="button" id="fb-guest-btn" class="btn-ghost-sm" style="width: 100%; justify-content: center; margin-top: 14px; opacity: 0.75;">
-          Continue as Guest
-        </button>
-      </div>
-    </div>
-
     <!-- Optional APP_PASSWORD Lock Screen -->
     <div id="auth-gate" class="auth-gate hidden" role="dialog" aria-modal="true" aria-labelledby="auth-title">
       <div class="auth-card">
@@ -215,8 +151,7 @@
             <div id="topbar-suggestions" class="suggestions-dropdown hidden" role="listbox" aria-label="Search suggestions"></div>
           </div>
 
-          <div class="topbar-right" style="display: flex; align-items: center; gap: 10px;">
-            <button type="button" id="fb-account-btn" class="btn-ghost-sm" style="font-size: 12.5px;">Sign In</button>
+          <div class="topbar-right">
             <span class="mobile-brand-label">Redwave</span>
           </div>
         </header>
@@ -520,7 +455,6 @@
     <audio id="audio-player" preload="auto"></audio>
 
     <script src="/yt-audio.js"></script>
-    <script type="module" src="/firebase-sync.js"></script>
     <script type="module" src="/app.js"></script>
   </body>
 </html>

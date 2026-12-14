@@ -227,7 +227,6 @@
               <span id="fb-profile-initials" style="width: 32px; height: 32px; border-radius: 50%; background: #e11d2e; color: #fff; font-weight: 700; font-size: 13px; display: inline-flex; align-items: center; justify-content: center;">U</span>
             </button>
 
-            <!-- Profile & Settings Dropdown Menu -->
             <div
               id="fb-profile-menu"
               class="hidden"
@@ -276,17 +275,6 @@
         </div>
 
         <main id="main-scroll" class="main-scroll" tabindex="-1">
-          <!-- Now Playing Album Spotlight Banner -->
-          <div id="now-playing-album-banner" class="hidden" style="margin: 16px 20px 0 20px; padding: 14px 16px; border-radius: 14px; background: linear-gradient(135deg, rgba(225,29,46,0.18), rgba(20,20,24,0.95)); border: 1px solid rgba(225,29,46,0.28); display: none; align-items: center; gap: 16px;">
-            <img id="np-banner-art" src="" alt="Album Cover" referrerpolicy="no-referrer" style="width: 72px; height: 72px; border-radius: 10px; object-fit: cover; box-shadow: 0 8px 20px rgba(0,0,0,0.5); flex-shrink: 0;" />
-            <div style="flex: 1; min-width: 0;">
-              <div style="font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; color: #ff5c6c; font-weight: 700; margin-bottom: 3px;">Now Playing</div>
-              <div id="np-banner-title" style="font-size: 17px; font-weight: 700; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">Song Title</div>
-              <div id="np-banner-artist" style="font-size: 13px; opacity: 0.8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px;">Artist</div>
-              <div id="np-banner-album" style="font-size: 12px; opacity: 0.55; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px;">Album</div>
-            </div>
-          </div>
-
           <div id="view-root" class="view-root"></div>
         </main>
       </div>
@@ -307,12 +295,13 @@
       </aside>
     </div>
 
+    <!-- Bottom Player Bar (Click Track Info to Open Full-Screen Player on PC & Mobile) -->
     <footer id="player-bar" class="player-bar hidden" aria-label="Audio player">
       <div class="mobile-mini-progress" aria-hidden="true">
         <div id="mobile-mini-progress-fill" class="mobile-mini-progress-fill"></div>
       </div>
 
-      <div class="player-left" id="player-track-trigger">
+      <div class="player-left" id="player-track-trigger" title="Click to expand full-screen player" style="cursor: pointer;">
         <div class="player-art-wrap">
           <img id="player-art" class="player-art hidden" alt="" referrerpolicy="no-referrer" />
           <div id="player-art-fallback" class="art-fallback art-fallback-sm">
@@ -379,6 +368,11 @@
       </div>
 
       <div class="player-right">
+        <button type="button" id="player-expand-btn" class="icon-btn" aria-label="Expand full screen player" title="Full-screen player">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+        </button>
         <button type="button" id="player-queue-btn" class="icon-btn" aria-label="Toggle queue" aria-expanded="false">
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
             <path d="M4 6h16M4 12h10M4 18h10M18 13v6l4-3-4-3Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
@@ -441,24 +435,33 @@
       </button>
     </nav>
 
-    <div id="mobile-full-player" class="mobile-full-player hidden" role="dialog" aria-modal="true" aria-label="Now playing">
-      <div class="mfp-topbar">
-        <button type="button" id="mfp-close-btn" class="icon-btn" aria-label="Minimize player">
+    <!-- Full-Screen Now Playing Overlay (Works on Both PC & Mobile) -->
+    <div
+      id="mobile-full-player"
+      class="mobile-full-player hidden"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Now playing"
+      style="position: fixed; inset: 0; z-index: 9500; background: radial-gradient(circle at top, #27090d 0%, #09090b 65%); display: none; flex-direction: column; align-items: center; justify-content: space-between; padding: 20px 24px 32px 24px; overflow-y: auto;"
+    >
+      <div class="mfp-topbar" style="width: 100%; max-width: 520px; display: flex; align-items: center; justify-content: space-between;">
+        <button type="button" id="mfp-close-btn" class="icon-btn" aria-label="Minimize player" title="Close full-screen">
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
             <path d="m6 9 6 6 6-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
           </svg>
         </button>
-        <span class="mfp-label">Now playing</span>
-        <button type="button" id="mfp-queue-btn" class="icon-btn" aria-label="Open queue">
+        <span class="mfp-label" style="font-size: 12px; text-transform: uppercase; letter-spacing: 0.1em; opacity: 0.75; font-weight: 700;">Now Playing · KZCORD</span>
+        <button type="button" id="mfp-queue-btn" class="icon-btn" aria-label="Open queue" title="Queue">
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
             <path d="M4 6h16M4 12h10M4 18h10M18 13v6l4-3-4-3Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
           </svg>
         </button>
       </div>
 
-      <div class="mfp-art-container">
-        <img id="mfp-art" class="mfp-art hidden" alt="" referrerpolicy="no-referrer" />
-        <div id="mfp-art-fallback" class="art-fallback art-fallback-lg">
+      <!-- Large Center Album Artwork -->
+      <div class="mfp-art-container" style="width: min(340px, 76vw); height: min(340px, 76vw); margin: 16px auto; display: flex; align-items: center; justify-content: center;">
+        <img id="mfp-art" class="mfp-art hidden" alt="Album Cover" referrerpolicy="no-referrer" style="width: 100%; height: 100%; border-radius: 18px; object-fit: cover; box-shadow: 0 20px 50px rgba(0,0,0,0.75); border: 1px solid rgba(255,255,255,0.1);" />
+        <div id="mfp-art-fallback" class="art-fallback art-fallback-lg" style="width: 100%; height: 100%; border-radius: 18px;">
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path d="M9 18V5l12-2v13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
             <circle cx="6" cy="18" r="3" fill="none" stroke="currentColor" stroke-width="2" />
@@ -467,60 +470,64 @@
         </div>
       </div>
 
-      <div class="mfp-meta-row">
-        <div class="mfp-meta">
-          <div id="mfp-title" class="mfp-title">Not playing</div>
-          <div id="mfp-artist" class="mfp-artist">Pick a song to start listening</div>
+      <!-- Bottom Stack: Title, Artist, Album + Seek + Controls -->
+      <div style="width: 100%; max-width: 520px; display: flex; flex-direction: column; gap: 16px;">
+        <div class="mfp-meta-row" style="display: flex; align-items: center; justify-content: space-between; gap: 12px;">
+          <div class="mfp-meta" style="min-width: 0; flex: 1;">
+            <div id="mfp-title" class="mfp-title" style="font-size: 20px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">Not playing</div>
+            <div id="mfp-artist" class="mfp-artist" style="font-size: 14px; opacity: 0.75; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px;">Pick a song to start listening</div>
+            <div id="mfp-album" style="font-size: 12px; opacity: 0.5; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px;"></div>
+          </div>
+          <button type="button" id="mfp-like-btn" class="icon-btn" aria-label="Like track" style="font-size: 20px;">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M12 21s-7-4.35-9.33-8.36C.8 9.42 2.4 5.5 6.2 5.1c2.1-.22 4.05.78 5.8 2.6 1.75-1.82 3.7-2.82 5.8-2.6 3.8.4 5.4 4.32 3.53 7.54C19 16.65 12 21 12 21Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" />
+            </svg>
+          </button>
         </div>
-        <button type="button" id="mfp-like-btn" class="icon-btn" aria-label="Like track">
-          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M12 21s-7-4.35-9.33-8.36C.8 9.42 2.4 5.5 6.2 5.1c2.1-.22 4.05.78 5.8 2.6 1.75-1.82 3.7-2.82 5.8-2.6 3.8.4 5.4 4.32 3.53 7.54C19 16.65 12 21 12 21Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" />
-          </svg>
-        </button>
-      </div>
 
-      <div class="mfp-seek-wrap">
-        <input id="mfp-seek" type="range" min="0" max="100" value="0" step="0.1" class="range-slider seek-slider" aria-label="Seek track position" />
-        <div class="mfp-times">
-          <span id="mfp-current-time" class="time-label tabular-nums">0:00</span>
-          <span id="mfp-duration" class="time-label tabular-nums">0:00</span>
+        <div class="mfp-seek-wrap" style="width: 100%;">
+          <input id="mfp-seek" type="range" min="0" max="100" value="0" step="0.1" class="range-slider seek-slider" aria-label="Seek track position" style="width: 100%;" />
+          <div class="mfp-times" style="display: flex; justify-content: space-between; margin-top: 6px; font-size: 12px; opacity: 0.7;">
+            <span id="mfp-current-time" class="time-label tabular-nums">0:00</span>
+            <span id="mfp-duration" class="time-label tabular-nums">0:00</span>
+          </div>
         </div>
-      </div>
 
-      <div class="mfp-controls">
-        <button type="button" id="mfp-shuffle-btn" class="icon-btn" aria-label="Toggle shuffle">
-          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
-          </svg>
-        </button>
-        <button type="button" id="mfp-prev-btn" class="icon-btn" aria-label="Previous track">
-          <svg class="icon-lg" viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M19 20 9 12l10-8v16ZM5 19V5" fill="currentColor" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
-          </svg>
-        </button>
-        <button type="button" id="mfp-play-btn" class="play-main-btn play-main-btn-lg" aria-label="Play">
-          <svg id="mfp-play-icon" class="icon-play-lg" viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M7 4v16l13-8-13-8Z" fill="currentColor" />
-          </svg>
-          <svg id="mfp-pause-icon" class="icon-play-lg hidden" viewBox="0 0 24 24" aria-hidden="true">
-            <rect x="6" y="4" width="4" height="16" rx="1" fill="currentColor" />
-            <rect x="14" y="4" width="4" height="16" rx="1" fill="currentColor" />
-          </svg>
-        </button>
-        <button type="button" id="mfp-next-btn" class="icon-btn" aria-label="Next track">
-          <svg class="icon-lg" viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M5 4l10 8-10 8V4ZM19 5v14" fill="currentColor" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
-          </svg>
-        </button>
-        <button type="button" id="mfp-repeat-btn" class="icon-btn repeat-btn" aria-label="Repeat mode">
-          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-            <path d="m17 2 4 4-4 4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
-            <path d="M3 11v-1a4 4 0 0 1 4-4h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
-            <path d="m7 22-4-4 4-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
-            <path d="M21 13v1a4 4 0 0 1-4 4H3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
-          </svg>
-          <span id="mfp-repeat-one" class="repeat-one-badge hidden">1</span>
-        </button>
+        <div class="mfp-controls" style="display: flex; align-items: center; justify-content: space-between; max-width: 380px; width: 100%; margin: 4px auto 0 auto;">
+          <button type="button" id="mfp-shuffle-btn" class="icon-btn" aria-label="Toggle shuffle">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </button>
+          <button type="button" id="mfp-prev-btn" class="icon-btn" aria-label="Previous track">
+            <svg class="icon-lg" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M19 20 9 12l10-8v16ZM5 19V5" fill="currentColor" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </button>
+          <button type="button" id="mfp-play-btn" class="play-main-btn play-main-btn-lg" aria-label="Play" style="width: 60px; height: 60px;">
+            <svg id="mfp-play-icon" class="icon-play-lg" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M7 4v16l13-8-13-8Z" fill="currentColor" />
+            </svg>
+            <svg id="mfp-pause-icon" class="icon-play-lg hidden" viewBox="0 0 24 24" aria-hidden="true">
+              <rect x="6" y="4" width="4" height="16" rx="1" fill="currentColor" />
+              <rect x="14" y="4" width="4" height="16" rx="1" fill="currentColor" />
+            </svg>
+          </button>
+          <button type="button" id="mfp-next-btn" class="icon-btn" aria-label="Next track">
+            <svg class="icon-lg" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M5 4l10 8-10 8V4ZM19 5v14" fill="currentColor" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </button>
+          <button type="button" id="mfp-repeat-btn" class="icon-btn repeat-btn" aria-label="Repeat mode">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="m17 2 4 4-4 4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+              <path d="M3 11v-1a4 4 0 0 1 4-4h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+              <path d="m7 22-4-4 4-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+              <path d="M21 13v1a4 4 0 0 1-4 4H3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+            <span id="mfp-repeat-one" class="repeat-one-badge hidden">1</span>
+          </button>
+        </div>
       </div>
     </div>
 

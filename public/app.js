@@ -1,8 +1,3 @@
-// Agar user YouTube Playlist URL ya ID (PL...) paste kare to seedha load karein
-const plMatch = q.match(/[?&]list=([a-zA-Z0-9_-]+)/) || (q.startsWith("PL") ? [null, q] : null);
-if (plMatch && plMatch[1]) {
-  return loadRemotePlaylist(plMatch[1]);
-}
 const STORAGE_KEYS = {
   liked: "kzcord_liked_songs_v1",
   playlists: "kzcord_playlists_v1",
@@ -30,6 +25,42 @@ const viewRoot = document.getElementById("view-root");
 const searchInput = document.getElementById("topbar-search-input");
 const searchClearBtn = document.getElementById("topbar-search-clear");
 const suggestionsBox = document.getElementById("topbar-suggestions");
+
+// --- Full-Screen Player Open / Close (Works on Both PC & Mobile) ---
+const fullPlayer = document.getElementById("mobile-full-player");
+
+function openFullScreenPlayer() {
+  if (!state.queue.length || state.currentIndex < 0) return;
+  if (fullPlayer) {
+    fullPlayer.classList.remove("hidden");
+    fullPlayer.style.display = "flex";
+  }
+}
+
+function closeFullScreenPlayer() {
+  if (fullPlayer) {
+    fullPlayer.style.display = "none";
+    fullPlayer.classList.add("hidden");
+  }
+}
+
+document.getElementById("player-track-trigger")?.addEventListener("click", (e) => {
+  if (e.target.closest("#player-like-btn")) return;
+  openFullScreenPlayer();
+});
+
+document.getElementById("player-expand-btn")?.addEventListener("click", openFullScreenPlayer);
+document.getElementById("mfp-close-btn")?.addEventListener("click", closeFullScreenPlayer);
+document.getElementById("mfp-queue-btn")?.addEventListener("click", () => {
+  closeFullScreenPlayer();
+  document.getElementById("queue-panel")?.classList.add("open");
+});
+
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && fullPlayer && !fullPlayer.classList.contains("hidden")) {
+    closeFullScreenPlayer();
+  }
+});
 
 // --- Render Server Reboot / Wake-up Countdown Manager ---
 let rebootTimer = null;
@@ -405,24 +436,13 @@ function updateNowPlayingUI(track) {
     if (el) el.textContent = val;
   };
   const artists = artistNames(track);
-  const albumName = track.album?.name ? `Album: ${track.album.name}` : "Single Track";
+  const albumName = track.album?.name ? `Album: ${track.album.name}` : "";
 
   setTxt("player-title", track.title);
   setTxt("player-artist", artists);
   setTxt("mfp-title", track.title);
   setTxt("mfp-artist", artists);
-
-  // Update Top Now Playing Album Spotlight Banner
-  const npBanner = document.getElementById("now-playing-album-banner");
-  const npArt = document.getElementById("np-banner-art");
-  if (npBanner) {
-    npBanner.classList.remove("hidden");
-    npBanner.style.display = "flex";
-    setTxt("np-banner-title", track.title);
-    setTxt("np-banner-artist", artists);
-    setTxt("np-banner-album", albumName);
-    if (npArt && track.thumbnail) npArt.src = track.thumbnail;
-  }
+  setTxt("mfp-album", albumName);
 
   ["player-art", "mfp-art"].forEach((id) => {
     const img = document.getElementById(id);
@@ -530,7 +550,6 @@ function paintHomeSongs(songs) {
 async function renderHomeView() {
   state.view = "home";
 
-  // 1. Render instantly from local cache if available (zero loading delay)
   let cachedSongs = [];
   try {
     const raw = localStorage.getItem(STORAGE_KEYS.homeCache);
@@ -547,7 +566,6 @@ async function renderHomeView() {
     viewRoot.innerHTML = `<div style="padding:20px;"><h2>Loading trending songs on KZCORD...</h2></div>`;
   }
 
-  // 2. Refresh in background & monitor Render server wake-up
   try {
     const res = await fetchWithServerMonitor(`${API_BASE}/api/search?q=top+bollywood+hindi+hits+2026&type=song`);
     const data = await res.json();
@@ -604,6 +622,11 @@ async function executeSearch(query) {
   if (!q) return;
   state.view = "search";
   suggestionsBox.classList.add("hidden");
+
+  const plMatch = q.match(/[?&]list=([a-zA-Z0-9_-]+)/) || (q.startsWith("PL") && q.length > 10 ? [null, q] : null);
+  if (plMatch && plMatch[1]) {
+    return loadRemotePlaylist(plMatch[1]);
+  }
 
   const cacheKey = STORAGE_KEYS.searchCachePrefix + q.toLowerCase();
   let hadCache = false;
@@ -837,6 +860,31 @@ document.getElementById("mfp-next-btn").onclick = playNext;
 document.getElementById("player-prev-btn").onclick = playPrev;
 document.getElementById("mfp-prev-btn").onclick = playPrev;
 
+document.getElementById("player-shuffle-btn")?.addEventListener("click", (e) => {
+  state.shuffle = !state.shuffle;
+  e.currentTarget.style.color = state.shuffle ? "#e11d2e" : "inherit";
+  const mShuf = document.getElementById("mfp-shuffle-btn");
+  if (mShuf) mShuf.style.color = state.shuffle ? "#e11d2e" : "inherit";
+});
+
+document.getElementById("mfp-shuffle-btn")?.addEventListener("click", () => {
+  document.getElementById("player-shuffle-btn")?.click();
+});
+
+document.getElementById("player-repeat-btn")?.addEventListener("click", (e) => {
+  state.repeat = state.repeat === "off" ? "all" : state.repeat === "all" ? "one" : "off";
+  const active = state.repeat !== "off";
+  e.currentTarget.style.color = active ? "#e11d2e" : "inherit";
+  const mRep = document.getElementById("mfp-repeat-btn");
+  if (mRep) mRep.style.color = active ? "#e11d2e" : "inherit";
+  document.getElementById("player-repeat-one")?.classList.toggle("hidden", state.repeat !== "one");
+  document.getElementById("mfp-repeat-one")?.classList.toggle("hidden", state.repeat !== "one");
+});
+
+document.getElementById("mfp-repeat-btn")?.addEventListener("click", () => {
+  document.getElementById("player-repeat-btn")?.click();
+});
+
 audio.onended = handleTrackEnded;
 audio.ontimeupdate = () => {
   if (state.engine !== "html5") return;
@@ -873,7 +921,6 @@ const queuePanel = document.getElementById("queue-panel");
 document.getElementById("player-queue-btn").onclick = () => queuePanel.classList.toggle("open");
 document.getElementById("queue-close-btn").onclick = () => queuePanel.classList.remove("open");
 
-// Proactive health ping on startup to detect Render sleep state
 fetchWithServerMonitor(`${API_BASE}/api/health`).catch(() => {});
 
 ensureYtPlayer();

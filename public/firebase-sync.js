@@ -29,6 +29,7 @@ const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
 const db = getFirestore(app);
 
+// Standard Google Login (no sensitive scopes = no unsafe warning screen)
 const googleProvider = new GoogleAuthProvider();
 
 const gate = document.getElementById("firebase-auth-gate");
@@ -57,6 +58,7 @@ function clearError() {
   errBox.classList.add("hidden");
 }
 
+// Restore user playlists & liked songs from Firestore
 async function pullUserData(uid) {
   try {
     const snap = await getDoc(doc(db, "users", uid));
@@ -78,6 +80,7 @@ async function pullUserData(uid) {
   }
 }
 
+// Save user playlists & liked songs to Firestore
 async function pushUserData(uid) {
   try {
     const backup = {};
@@ -98,6 +101,7 @@ async function pushUserData(uid) {
   }
 }
 
+// Auto-sync localStorage updates to Firestore
 const origSetItem = localStorage.setItem.bind(localStorage);
 localStorage.setItem = (k, v) => {
   origSetItem(k, v);
@@ -107,6 +111,7 @@ localStorage.setItem = (k, v) => {
   }
 };
 
+// Startup Auth State Listener
 onAuthStateChanged(auth, async (user) => {
   if (user) {
     revealAppShell();
@@ -136,6 +141,7 @@ onAuthStateChanged(auth, async (user) => {
   }
 });
 
+// 1. Google Login Button
 const ytBtn = document.getElementById("fb-yt-google-btn");
 if (ytBtn) {
   ytBtn.onclick = async () => {
@@ -148,6 +154,7 @@ if (ytBtn) {
   };
 }
 
+// 2. Email Login Form
 const authForm = document.getElementById("fb-auth-form");
 if (authForm) {
   authForm.onsubmit = async (ev) => {
@@ -163,6 +170,7 @@ if (authForm) {
   };
 }
 
+// 3. Email Sign Up Button
 const signupBtn = document.getElementById("fb-signup-btn");
 if (signupBtn) {
   signupBtn.onclick = async () => {
@@ -180,6 +188,7 @@ if (signupBtn) {
   };
 }
 
+// 4. Continue as Guest
 const guestBtn = document.getElementById("fb-guest-btn");
 if (guestBtn) {
   guestBtn.onclick = () => {

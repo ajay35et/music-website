@@ -18,22 +18,25 @@ const RATE_LIMIT_WINDOW_MS = 60 * 1000;
 const RATE_LIMIT_MAX_REQUESTS = 120;
 const CLIENTS_ORDER = ['IOS', 'ANDROID', 'TV', 'WEB'];
 
-// Suppress noisy InnerTube parser warnings in production logs
 Log.setLevel(Log.Level.ERROR);
 
 const app = express();
+app.use(express.json());
 
+// Single unified CORS middleware for Vercel -> Render requests
 app.use((req, res, next) => {
-  res.header("Access-Control-Allow-Origin", "*");
-  res.header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS");
-  res.header("Access-Control-Allow-Headers", "Origin, X-Requested-With, Content-Type, Accept, Authorization");
-  if (req.method === "OPTIONS") {
-    return res.sendStatus(200);
+  const origin = req.get('Origin');
+  res.setHeader('Access-Control-Allow-Origin', origin || '*');
+  if (origin) res.setHeader('Vary', 'Origin');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Origin, X-Requested-With, Range, Content-Type, Accept, Authorization, X-App-Password');
+  res.setHeader('Access-Control-Expose-Headers', 'Content-Range, Content-Length, Accept-Ranges');
+  if (req.method === 'OPTIONS') {
+    return res.sendStatus(204);
   }
   next();
 });
 
-// Shared InnerTube instance initialized once at startup
 let innertubePromise = null;
 function getInnertube() {
   if (!innertubePromise) {
@@ -47,12 +50,10 @@ function getInnertube() {
   return innertubePromise;
 }
 
-// Kick off initialization at startup without blocking HTTP bind
 getInnertube().catch((err) => {
   console.error('[KZCORD] Initial InnerTube startup failed:', err?.message || err);
 });
 
-// Check yt-dlp availability once lazily for optional fallback
 let ytDlpAvailablePromise = null;
 function hasYtDlp() {
   if (!ytDlpAvailablePromise) {
@@ -63,11 +64,9 @@ function hasYtDlp() {
   return ytDlpAvailablePromise;
 }
 
-// In-memory 30-minute stream URL cache and in-flight deduplication
 const streamCache = new Map();
 const inFlightStreams = new Map();
 
-// Periodically prune expired cache entries
 setInterval(() => {
   const now = Date.now();
   for (const [key, entry] of streamCache.entries()) {
@@ -77,7 +76,6 @@ setInterval(() => {
   }
 }, 5 * 60 * 1000).unref();
 
-// Basic per-IP rate limiter (120 requests/min, zero external dependencies)
 const rateBuckets = new Map();
 setInterval(() => {
   const now = Date.now();
@@ -114,7 +112,6 @@ function rateLimitMiddleware(req, res, next) {
   next();
 }
 
-// Constant-time password comparison via SHA-256 digest
 function verifyAppPassword(candidate) {
   if (!APP_PASSWORD) return true;
   if (typeof candidate !== 'string' || !candidate) return false;
@@ -149,31 +146,8 @@ function authMiddleware(req, res, next) {
   next();
 }
 
-// CORS headers for API responses (avoiding wildcard on authenticated endpoints)
-function applyCorsHeaders(req, res) {
-  const origin = req.get('Origin');
-  if (origin) {
-    res.setHeader('Access-Control-Allow-Origin', origin);
-    res.setHeader('Vary', 'Origin');
-  } else if (!APP_PASSWORD) {
-    res.setHeader('Access-Control-Allow-Origin', '*');
-  }
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Range, Content-Type, Authorization, X-App-Password');
-  res.setHeader('Access-Control-Expose-Headers', 'Content-Range, Content-Length, Accept-Ranges');
-}
-
-app.use('/api', (req, res, next) => {
-  applyCorsHeaders(req, res);
-  if (req.method === 'OPTIONS') {
-    return res.status(204).end();
-  }
-  next();
-});
-
 app.use('/api', rateLimitMiddleware);
 
-// Health and auth endpoints (unauthenticated)
 app.get('/api/health', (req, res) => {
   res.json({ status: 'ok', authRequired: Boolean(APP_PASSWORD) });
 });
@@ -193,10 +167,7 @@ app.post('/api/auth/verify', (req, res) => {
   return res.json({ ok: true, authRequired: true });
 });
 
-// Protect all remaining /api/* routes if APP_PASSWORD is set
 app.use('/api', authMiddleware);
-
-// --- Helpers for defensive InnerTube data normalization ---
 
 function upgradeThumbnailUrl(url) {
   if (typeof url !== 'string') return '';
@@ -343,8 +314,6 @@ function extractShelfItems(searchResult, key) {
   return Array.isArray(shelf?.contents) ? shelf.contents : [];
 }
 
-// --- Music Browse & Search Routes ---
-
 app.get('/api/search', async (req, res) => {
   const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
   const rawType = typeof req.query.type === 'string' ? req.query.type.trim().toLowerCase() : 'all';
@@ -381,7 +350,6 @@ app.get('/api/search', async (req, res) => {
       });
     }
 
-    // Run filtered searches in parallel for reliable categorized results in youtubei.js v18+
     const [songRes, albumRes, artistRes, playlistRes] = await Promise.allSettled([
       yt.music.search(q, { type: 'song' }),
       yt.music.search(q, { type: 'album' }),
@@ -437,7 +405,6 @@ app.get('/api/suggest', async (req, res) => {
       }
     };
 
-    // 1. Try built-in YTMusic search suggestions helper
     try {
       const sections = await yt.music.getSearchSuggestions(q);
       if (Array.isArray(sections)) {
@@ -447,11 +414,8 @@ app.get('/api/suggest', async (req, res) => {
           }
         }
       }
-    } catch {
-      // Fall through to raw YTMusic suggestions endpoint
-    }
+    } catch {}
 
-    // 2. Fallback: raw YTMusic /music/get_search_suggestions parser
     if (!suggestions.length) {
       try {
         const raw = await yt.actions.execute('/music/get_search_suggestions', {
@@ -469,21 +433,16 @@ app.get('/api/suggest', async (req, res) => {
           }
         };
         walk(raw?.data);
-      } catch {
-        // Fall through to standard YouTube suggestions
-      }
+      } catch {}
     }
 
-    // 3. Final fallback: standard YouTube search suggestions
     if (!suggestions.length) {
       try {
         const ytSug = await yt.getSearchSuggestions(q);
         for (const s of ytSug || []) {
           addSuggestion(s);
         }
-      } catch {
-        // Ignore and return empty list
-      }
+      } catch {}
     }
 
     return res.json({ suggestions: suggestions.slice(0, 8) });
@@ -545,14 +504,11 @@ app.get('/api/playlist/:id', async (req, res) => {
     const author = getText(header?.strapline_text_one);
 
     const rawItems = [...(playlist?.items || [])];
-    // Fetch one continuation page if available so larger playlists feel complete
     if (playlist?.has_continuation && rawItems.length < 100) {
       try {
         const nextPage = await playlist.getContinuation();
         rawItems.push(...(nextPage?.items || []));
-      } catch {
-        // Keep initial items if continuation fails
-      }
+      } catch {}
     }
 
     const tracks = rawItems
@@ -639,8 +595,6 @@ app.get('/api/artist/:id', async (req, res) => {
   }
 });
 
-// --- Audio Stream Resolution & Range-Forwarding Proxy ---
-
 function isAllowedMediaUrl(rawUrl) {
   try {
     const parsed = new URL(rawUrl);
@@ -657,10 +611,11 @@ function isAllowedMediaUrl(rawUrl) {
   }
 }
 
-// Fail fast instead of hanging forever when YouTube does not answer
 function withTimeout(promise, ms, label) {
   let t;
-  const timeout = new Promise((_, rej) => { t = setTimeout(() => rej(new Error(`${label} timed out after ${ms / 1000}s`)), ms); });
+  const timeout = new Promise((_, rej) => {
+    t = setTimeout(() => rej(new Error(`${label} timed out after ${ms / 1000}s`)), ms);
+  });
   return Promise.race([promise, timeout]).finally(() => clearTimeout(t));
 }
 
@@ -683,7 +638,6 @@ async function resolveAudioStream(videoId, forceRefresh = false) {
     const yt = await withTimeout(getInnertube(), 20000, 'InnerTube startup');
     const errors = [];
 
-    // 1. Try preferred mp4 audio format across clients in order: IOS, ANDROID, TV, WEB
     for (const client of CLIENTS_ORDER) {
       try {
         const format = await withTimeout(yt.getStreamingData(videoId, {
@@ -707,7 +661,6 @@ async function resolveAudioStream(videoId, forceRefresh = false) {
       }
     }
 
-    // 2. Secondary attempt: allow any audio codec/container (e.g. webm/opus) across clients
     for (const client of CLIENTS_ORDER) {
       try {
         const format = await withTimeout(yt.getStreamingData(videoId, {
@@ -730,7 +683,6 @@ async function resolveAudioStream(videoId, forceRefresh = false) {
       }
     }
 
-    // 3. Optional last fallback: yt-dlp binary if installed on the host
     if (await hasYtDlp()) {
       try {
         const { stdout } = await execFileAsync(
@@ -789,7 +741,6 @@ app.get('/api/stream/:videoId', async (req, res) => {
       signal: controller.signal
     });
 
-    // If cached URL expired upstream (403/410), invalidate and re-resolve once
     if (upstream.status === 403 || upstream.status === 410) {
       await upstream.body?.cancel().catch(() => {});
       resolved = await resolveAudioStream(videoId, true);
@@ -847,13 +798,11 @@ app.get('/api/stream/:videoId', async (req, res) => {
   }
 });
 
-// Serve static frontend from /public
 const publicDir = path.join(__dirname, 'public');
 app.use(express.static(publicDir, {
   extensions: ['html']
 }));
 
-// Fallback to SPA shell for unknown non-API GET routes
 app.get('*', (req, res) => {
   if (req.path.startsWith('/api/')) {
     return res.status(404).json({ error: 'API endpoint not found' });

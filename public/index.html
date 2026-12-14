@@ -5,7 +5,6 @@
     <script>
       window.KZCORD_API_BASE = "https://music-website-3qz9.onrender.com";
 
-      // 1. Redirect all /api/* fetch requests to Render
       const origFetch = window.fetch.bind(window);
       window.fetch = (input, init) => {
         if (typeof input === "string" && input.startsWith("/api/")) {
@@ -14,7 +13,6 @@
         return origFetch(input, init);
       };
 
-      // 2. Redirect XMLHttpRequest /api/* calls to Render
       const origXhrOpen = XMLHttpRequest.prototype.open;
       XMLHttpRequest.prototype.open = function (method, url, ...rest) {
         if (typeof url === "string" && url.startsWith("/api/")) {
@@ -23,7 +21,6 @@
         return origXhrOpen.call(this, method, url, ...rest);
       };
 
-      // 3. Redirect <audio src="/api/stream/..."> to Render
       const origAudioSrcDesc = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, "src");
       Object.defineProperty(HTMLMediaElement.prototype, "src", {
         get() {
@@ -39,10 +36,7 @@
     </script>
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>KZCORD — Redwave Music</title>
-    <meta name="description" content="Private ad-free music streaming web app powered by YouTube Music with a Redwave dark red and black interface." />
-    <meta property="og:title" content="KZCORD — Redwave Music" />
-    <meta property="og:description" content="Private ad-free music streaming web app powered by YouTube Music." />
-    <meta property="og:type" content="website" />
+    <meta name="description" content="Private ad-free music streaming web app powered by YouTube Music." />
     <meta name="theme-color" content="#0a0a0a" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -107,14 +101,7 @@
         <p class="auth-copy">Enter the shared password to listen on this KZCORD server.</p>
         <form id="auth-form" class="auth-form">
           <label for="auth-password-input" class="sr-only">Password</label>
-          <input
-            id="auth-password-input"
-            type="password"
-            class="text-input"
-            placeholder="Enter password"
-            autocomplete="current-password"
-            required
-          />
+          <input id="auth-password-input" type="password" class="text-input" placeholder="Enter password" autocomplete="current-password" required />
           <p id="auth-error" class="auth-error hidden" role="alert"></p>
           <button type="submit" id="auth-submit-btn" class="btn-primary btn-full">Unlock</button>
         </form>
@@ -123,7 +110,6 @@
 
     <!-- Main Desktop & Mobile Shell -->
     <div id="app-shell" class="app-shell hidden">
-      <!-- Left Sidebar (Desktop) -->
       <aside class="sidebar" aria-label="Primary navigation">
         <div class="sidebar-header">
           <button type="button" id="brand-home-btn" class="brand-lockup brand-btn" aria-label="Go to Home">
@@ -183,7 +169,6 @@
         </div>
       </aside>
 
-      <!-- Main Scrollable Content Area -->
       <div class="main-panel">
         <header class="topbar">
           <div class="topbar-nav">
@@ -224,9 +209,15 @@
             <div id="topbar-suggestions" class="suggestions-dropdown hidden" role="listbox" aria-label="Search suggestions"></div>
           </div>
 
-          <div class="topbar-right" style="display: flex; align-items: center; gap: 10px;">
-            <button type="button" id="fb-account-btn" class="btn-ghost-sm" style="font-size: 12.5px;">Sign In</button>
-            <span class="mobile-brand-label">Redwave</span>
+          <!-- Always-visible Profile / Sign In Button (Desktop + Mobile) -->
+          <div style="display: flex; align-items: center; gap: 10px; margin-left: auto; flex-shrink: 0;">
+            <button
+              type="button"
+              id="fb-account-btn"
+              style="display: inline-flex; align-items: center; gap: 6px; padding: 6px 14px; border-radius: 999px; background: #e11d2e; color: #ffffff; border: none; font-size: 12.5px; font-weight: 600; cursor: pointer; white-space: nowrap;"
+            >
+              Sign In
+            </button>
           </div>
         </header>
 
@@ -235,7 +226,6 @@
         </main>
       </div>
 
-      <!-- Right Slide-in Queue Panel -->
       <aside id="queue-panel" class="queue-panel" aria-label="Playback queue" aria-hidden="true">
         <div class="queue-header">
           <h2 class="queue-title">Queue</h2>
@@ -252,13 +242,11 @@
       </aside>
     </div>
 
-    <!-- Bottom Player Bar (Desktop) & Mini-Player (Mobile) -->
     <footer id="player-bar" class="player-bar hidden" aria-label="Audio player">
       <div class="mobile-mini-progress" aria-hidden="true">
         <div id="mobile-mini-progress-fill" class="mobile-mini-progress-fill"></div>
       </div>
 
-      <!-- Track Info -->
       <div class="player-left" id="player-track-trigger">
         <div class="player-art-wrap">
           <img id="player-art" class="player-art hidden" alt="" referrerpolicy="no-referrer" />
@@ -281,7 +269,6 @@
         </button>
       </div>
 
-      <!-- Playback Controls & Seek Bar -->
       <div class="player-center">
         <div class="player-controls">
           <button type="button" id="player-shuffle-btn" class="icon-btn" aria-label="Toggle shuffle" aria-pressed="false">
@@ -321,21 +308,11 @@
 
         <div class="player-seek-row">
           <span id="player-current-time" class="time-label tabular-nums">0:00</span>
-          <input
-            id="player-seek"
-            type="range"
-            min="0"
-            max="100"
-            value="0"
-            step="0.1"
-            class="range-slider seek-slider"
-            aria-label="Seek track position"
-          />
+          <input id="player-seek" type="range" min="0" max="100" value="0" step="0.1" class="range-slider seek-slider" aria-label="Seek track position" />
           <span id="player-duration" class="time-label tabular-nums">0:00</span>
         </div>
       </div>
 
-      <!-- Volume & Queue -->
       <div class="player-right">
         <button type="button" id="player-queue-btn" class="icon-btn" aria-label="Toggle queue" aria-expanded="false">
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
@@ -350,19 +327,9 @@
             <path d="M11 5 6 9H2v6h4l5 4V5ZM22 9l-6 6M16 9l6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
           </svg>
         </button>
-        <input
-          id="player-volume"
-          type="range"
-          min="0"
-          max="1"
-          step="0.01"
-          value="0.85"
-          class="range-slider volume-slider"
-          aria-label="Volume"
-        />
+        <input id="player-volume" type="range" min="0" max="1" step="0.01" value="0.85" class="range-slider volume-slider" aria-label="Volume" />
       </div>
 
-      <!-- Mobile Compact Controls -->
       <div class="mobile-mini-actions">
         <button type="button" id="mobile-mini-like" class="icon-btn" aria-label="Like track" disabled>
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
@@ -381,7 +348,6 @@
       </div>
     </footer>
 
-    <!-- Mobile Bottom Navigation Bar (< 768px) -->
     <nav id="mobile-nav" class="mobile-nav hidden" aria-label="Mobile navigation">
       <button type="button" class="mobile-nav-item active" data-nav="home">
         <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
@@ -410,7 +376,6 @@
       </button>
     </nav>
 
-    <!-- Full-Screen Mobile Player Overlay -->
     <div id="mobile-full-player" class="mobile-full-player hidden" role="dialog" aria-modal="true" aria-label="Now playing">
       <div class="mfp-topbar">
         <button type="button" id="mfp-close-btn" class="icon-btn" aria-label="Minimize player">
@@ -494,7 +459,6 @@
       </div>
     </div>
 
-    <!-- Modal for Creating, Renaming, or Deleting Playlists -->
     <div id="playlist-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-title">
       <div class="modal-card">
         <div class="modal-header">
@@ -519,13 +483,8 @@
       </div>
     </div>
 
-    <!-- Floating Context Menu for Song "..." Actions -->
     <div id="context-menu" class="context-menu hidden" role="menu"></div>
-
-    <!-- Toast Notifications -->
     <div id="toast-container" class="toast-container" aria-live="polite" aria-atomic="true"></div>
-
-    <!-- Single Audio Element -->
     <audio id="audio-player" preload="auto"></audio>
 
     <script src="/yt-audio.js"></script>

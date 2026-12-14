@@ -22,9 +22,16 @@ const CLIENTS_ORDER = ['IOS', 'ANDROID', 'TV', 'WEB'];
 Log.setLevel(Log.Level.ERROR);
 
 const app = express();
-app.set('trust proxy', 1);
-app.disable('x-powered-by');
-app.use(express.json({ limit: '16kb' }));
+
+app.use((req, res, next) => {
+  res.header("Access-Control-Allow-Origin", "*");
+  res.header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS");
+  res.header("Access-Control-Allow-Headers", "Origin, X-Requested-With, Content-Type, Accept, Authorization");
+  if (req.method === "OPTIONS") {
+    return res.sendStatus(200);
+  }
+  next();
+});
 
 // Shared InnerTube instance initialized once at startup
 let innertubePromise = null;

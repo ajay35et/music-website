@@ -2,7 +2,8 @@ const STORAGE_KEYS = {
   liked: "kzcord_liked_songs_v1",
   playlists: "kzcord_playlists_v1",
   recent: "kzcord_recent_songs_v1",
-  volume: "kzcord_volume_v1"
+  homeCache: "kzcord_cache_home_v1",
+  searchCachePrefix: "kzcord_cache_search_"
 };
 
 const API_BASE = window.KZCORD_API_BASE || "https://music-website-3qz9.onrender.com";
@@ -16,7 +17,7 @@ const state = {
   currentIndex: -1,
   shuffle: false,
   repeat: "off",
-  engine: "html5" // "html5" | "yt"
+  engine: "html5"
 };
 
 const audio = document.getElementById("audio-player");
@@ -25,7 +26,59 @@ const searchInput = document.getElementById("topbar-search-input");
 const searchClearBtn = document.getElementById("topbar-search-clear");
 const suggestionsBox = document.getElementById("topbar-suggestions");
 
-// --- Built-in YouTube IFrame Audio Engine (Zero Server IP Block) ---
+// --- Render Server Reboot / Wake-up Countdown Manager ---
+let rebootTimer = null;
+let rebootSecondsLeft = 45;
+
+function showServerRebootBanner() {
+  const banner = document.getElementById("server-reboot-banner");
+  const counterEl = document.getElementById("server-reboot-countdown");
+  if (!banner || banner.style.display === "flex") return;
+
+  rebootSecondsLeft = 45;
+  banner.classList.remove("hidden");
+  banner.style.display = "flex";
+  if (counterEl) counterEl.textContent = `${rebootSecondsLeft}s`;
+
+  clearInterval(rebootTimer);
+  rebootTimer = setInterval(() => {
+    rebootSecondsLeft = Math.max(1, rebootSecondsLeft - 1);
+    if (counterEl) counterEl.textContent = `${rebootSecondsLeft}s`;
+  }, 1000);
+}
+
+function hideServerRebootBanner() {
+  const banner = document.getElementById("server-reboot-banner");
+  clearInterval(rebootTimer);
+  rebootTimer = null;
+  if (banner) {
+    banner.style.display = "none";
+    banner.classList.add("hidden");
+  }
+}
+
+async function fetchWithServerMonitor(url, options = {}) {
+  const slowGuard = setTimeout(() => {
+    showServerRebootBanner();
+  }, 2500);
+
+  try {
+    const res = await fetch(url, options);
+    clearTimeout(slowGuard);
+    if (res.ok) {
+      hideServerRebootBanner();
+    } else if (res.status === 502 || res.status === 503 || res.status === 504) {
+      showServerRebootBanner();
+    }
+    return res;
+  } catch (err) {
+    clearTimeout(slowGuard);
+    showServerRebootBanner();
+    throw err;
+  }
+}
+
+// --- Built-in YouTube IFrame Audio Engine ---
 let ytPlayer = null;
 let ytReadyPromise = null;
 let ytProgressTimer = null;
@@ -60,7 +113,7 @@ function ensureYtPlayer() {
         },
         events: {
           onReady: () => {
-            const vol = Math.round((Number(document.getElementById("player-volume")?.value || 0.85)) * 100);
+            const vol = Math.round(Number(document.getElementById("player-volume")?.value || 0.85) * 100);
             ytPlayer.setVolume(vol);
             resolve(ytPlayer);
           },
@@ -79,7 +132,7 @@ function ensureYtPlayer() {
           },
           onError: () => {
             if (state.engine === "yt") {
-              showToast("This track is restricted from embedding. Skipping...");
+              showToast("Track restricted from embedding. Skipping...");
             }
           }
         }
@@ -108,9 +161,7 @@ function startYtTicker() {
   stopYtTicker();
   ytProgressTimer = setInterval(() => {
     if (state.engine !== "yt" || !ytPlayer?.getCurrentTime) return;
-    const cur = ytPlayer.getCurrentTime() || 0;
-    const dur = ytPlayer.getDuration() || 0;
-    updateProgressUI(cur, dur);
+    updateProgressUI(ytPlayer.getCurrentTime() || 0, ytPlayer.getDuration() || 0);
   }, 400);
 }
 
@@ -131,7 +182,7 @@ async function playViaYtFallback(videoId) {
   syncPlayPauseIcons(true);
 }
 
-// --- State & Storage Helpers ---
+// --- Storage & UI Helpers ---
 function saveState() {
   localStorage.setItem(STORAGE_KEYS.liked, JSON.stringify(state.likedSongs));
   localStorage.setItem(STORAGE_KEYS.playlists, JSON.stringify(state.playlists));
@@ -202,11 +253,7 @@ function addToPlaylist(playlistId, song) {
 function createPlaylist(name) {
   const clean = name.trim();
   if (!clean) return;
-  const pl = {
-    id: "pl_" + Date.now(),
-    name: clean,
-    tracks: []
-  };
+  const pl = { id: "pl_" + Date.now(), name: clean, tracks: [] };
   state.playlists.unshift(pl);
   saveState();
   showToast(`Created "${clean}"`);
@@ -243,12 +290,13 @@ function renderSidebar() {
 
 function songRowHtml(song) {
   const liked = isLiked(song.id);
+  const albumLabel = song.album?.name ? ` • ${song.album.name}` : "";
   return `
     <div class="track-row" data-song-id="${escapeHtml(song.id)}" style="display:flex; align-items:center; gap:12px; padding:10px 12px; border-radius:10px; cursor:pointer; border-bottom:1px solid rgba(255,255,255,0.05);">
       <img src="${escapeHtml(song.thumbnail)}" alt="" referrerpolicy="no-referrer" style="width:44px; height:44px; border-radius:6px; object-fit:cover; background:#1a1a1a; flex-shrink:0;" />
       <div style="flex:1; min-width:0;">
         <div style="font-weight:600; font-size:14px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(song.title)}</div>
-        <div style="font-size:12.5px; opacity:0.65; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(artistNames(song))}</div>
+        <div style="font-size:12.5px; opacity:0.65; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(artistNames(song) + albumLabel)}</div>
       </div>
       <span class="tabular-nums" style="font-size:12px; opacity:0.6;">${formatTime(song.durationSeconds)}</span>
       <button type="button" class="icon-btn row-like-btn" data-id="${escapeHtml(song.id)}" title="Like" style="color:${liked ? "#e11d2e" : "inherit"};">
@@ -318,7 +366,6 @@ async function playCurrentTrack() {
   updateNowPlayingUI(track);
   renderQueue();
 
-  // Stop any active YouTube playback before starting new track
   stopYtTicker();
   if (ytPlayer?.stopVideo) {
     try { ytPlayer.stopVideo(); } catch {}
@@ -331,7 +378,6 @@ async function playCurrentTrack() {
   const triggerFallback = () => {
     if (switchedToFallback) return;
     switchedToFallback = true;
-    console.warn("[KZCORD] Direct stream failed, using YouTube audio player...");
     playViaYtFallback(track.id);
   };
 
@@ -343,7 +389,7 @@ async function playCurrentTrack() {
   try {
     await audio.play();
     syncPlayPauseIcons(true);
-  } catch (err) {
+  } catch {
     triggerFallback();
   }
 }
@@ -353,10 +399,25 @@ function updateNowPlayingUI(track) {
     const el = document.getElementById(id);
     if (el) el.textContent = val;
   };
+  const artists = artistNames(track);
+  const albumName = track.album?.name ? `Album: ${track.album.name}` : "Single Track";
+
   setTxt("player-title", track.title);
-  setTxt("player-artist", artistNames(track));
+  setTxt("player-artist", artists);
   setTxt("mfp-title", track.title);
-  setTxt("mfp-artist", artistNames(track));
+  setTxt("mfp-artist", artists);
+
+  // Update Top Now Playing Album Spotlight Banner
+  const npBanner = document.getElementById("now-playing-album-banner");
+  const npArt = document.getElementById("np-banner-art");
+  if (npBanner) {
+    npBanner.classList.remove("hidden");
+    npBanner.style.display = "flex";
+    setTxt("np-banner-title", track.title);
+    setTxt("np-banner-artist", artists);
+    setTxt("np-banner-album", albumName);
+    if (npArt && track.thumbnail) npArt.src = track.thumbnail;
+  }
 
   ["player-art", "mfp-art"].forEach((id) => {
     const img = document.getElementById(id);
@@ -441,34 +502,96 @@ function renderQueue() {
   });
 }
 
+function paintHomeSongs(songs) {
+  if (state.view !== "home") return;
+  let html = `<div style="padding: 16px 20px;">`;
+  if (state.recentSongs.length) {
+    html += `<h2 style="margin-bottom:12px;">Recently Played</h2><div id="home-recent-list" style="margin-bottom:24px;">${state.recentSongs
+      .slice(0, 5)
+      .map((s) => songRowHtml(s))
+      .join("")}</div>`;
+  }
+  html += `<h2 style="margin-bottom:12px;">Trending on KZCORD</h2><div id="home-trending-list">${songs
+    .map((s) => songRowHtml(s))
+    .join("")}</div></div>`;
+
+  viewRoot.innerHTML = html;
+  if (state.recentSongs.length) {
+    bindSongListEvents(document.getElementById("home-recent-list"), state.recentSongs.slice(0, 5));
+  }
+  bindSongListEvents(document.getElementById("home-trending-list"), songs);
+}
+
 async function renderHomeView() {
   state.view = "home";
-  viewRoot.innerHTML = `<div style="padding:20px;"><h2>Loading trending songs...</h2></div>`;
 
+  // 1. Render instantly from local cache if available (zero loading delay)
+  let cachedSongs = [];
   try {
-    const res = await fetch(`${API_BASE}/api/search?q=top+bollywood+hindi+hits+2026&type=song`);
-    const data = await res.json();
-    const songs = data.songs || data.items || [];
-
-    let html = `<div style="padding: 16px 20px;">`;
-    if (state.recentSongs.length) {
-      html += `<h2 style="margin-bottom:12px;">Recently Played</h2><div id="home-recent-list" style="margin-bottom:24px;">${state.recentSongs
-        .slice(0, 5)
-        .map((s) => songRowHtml(s))
-        .join("")}</div>`;
+    const raw = localStorage.getItem(STORAGE_KEYS.homeCache);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed.songs) && parsed.songs.length) {
+        cachedSongs = parsed.songs;
+        paintHomeSongs(cachedSongs);
+      }
     }
-    html += `<h2 style="margin-bottom:12px;">Trending on KZCORD</h2><div id="home-trending-list">${songs
-      .map((s) => songRowHtml(s))
-      .join("")}</div></div>`;
+  } catch {}
 
-    viewRoot.innerHTML = html;
-    if (state.recentSongs.length) {
-      bindSongListEvents(document.getElementById("home-recent-list"), state.recentSongs.slice(0, 5));
-    }
-    bindSongListEvents(document.getElementById("home-trending-list"), songs);
-  } catch (err) {
-    viewRoot.innerHTML = `<div style="padding:24px;"><h2>Could not connect to music server</h2><p style="opacity:0.7; margin-top:8px;">Render server may be waking up. Refresh in 15 seconds or use Search above.</p></div>`;
+  if (!cachedSongs.length) {
+    viewRoot.innerHTML = `<div style="padding:20px;"><h2>Loading trending songs on KZCORD...</h2></div>`;
   }
+
+  // 2. Refresh in background & monitor Render server wake-up
+  try {
+    const res = await fetchWithServerMonitor(`${API_BASE}/api/search?q=top+bollywood+hindi+hits+2026&type=song`);
+    const data = await res.json();
+    const freshSongs = data.songs || data.items || [];
+    if (freshSongs.length) {
+      localStorage.setItem(STORAGE_KEYS.homeCache, JSON.stringify({ ts: Date.now(), songs: freshSongs }));
+      paintHomeSongs(freshSongs);
+    }
+  } catch {
+    if (!cachedSongs.length) {
+      viewRoot.innerHTML = `<div style="padding:24px;"><h2>Server is waking up...</h2><p style="opacity:0.7; margin-top:8px;">Please wait for the reboot countdown above to finish, or play from Liked Songs / Playlists.</p></div>`;
+    }
+  }
+}
+
+function paintSearchResults(q, songs, playlists) {
+  if (state.view !== "search") return;
+  if (!songs.length && !playlists.length) {
+    viewRoot.innerHTML = `<div style="padding:24px;"><h2>No results found for "${escapeHtml(q)}"</h2></div>`;
+    return;
+  }
+
+  let html = `<div style="padding:16px 20px;">
+    <h2 style="margin-bottom:12px;">Songs for "${escapeHtml(q)}"</h2>
+    <div id="search-songs-list">${songs.map((s) => songRowHtml(s)).join("")}</div>`;
+
+  if (playlists.length) {
+    html += `<h2 style="margin:24px 0 12px;">Playlists</h2>
+      <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(160px, 1fr)); gap:14px;">
+        ${playlists
+          .map(
+            (pl) => `
+          <div class="yt-playlist-card" data-yt-pl="${escapeHtml(pl.id)}" style="background:#141414; padding:10px; border-radius:10px; cursor:pointer;">
+            <img src="${escapeHtml(pl.thumbnail)}" alt="" referrerpolicy="no-referrer" style="width:100%; aspect-ratio:1/1; object-fit:cover; border-radius:8px; margin-bottom:8px;" />
+            <div style="font-weight:600; font-size:13px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(pl.title)}</div>
+            <div style="font-size:11.5px; opacity:0.6;">${escapeHtml(pl.author || "Playlist")}</div>
+          </div>
+        `
+          )
+          .join("")}
+      </div>`;
+  }
+  html += `</div>`;
+  viewRoot.innerHTML = html;
+
+  bindSongListEvents(document.getElementById("search-songs-list"), songs);
+  viewRoot.querySelectorAll("[data-yt-pl]").forEach((card) => {
+    card.onclick = () => loadRemotePlaylist(card.dataset.ytPl);
+  });
 }
 
 async function executeSearch(query) {
@@ -476,55 +599,39 @@ async function executeSearch(query) {
   if (!q) return;
   state.view = "search";
   suggestionsBox.classList.add("hidden");
-  viewRoot.innerHTML = `<div style="padding:20px;"><h2>Searching "${escapeHtml(q)}"...</h2></div>`;
+
+  const cacheKey = STORAGE_KEYS.searchCachePrefix + q.toLowerCase();
+  let hadCache = false;
+  try {
+    const cached = JSON.parse(localStorage.getItem(cacheKey) || "null");
+    if (cached && (cached.songs?.length || cached.playlists?.length)) {
+      hadCache = true;
+      paintSearchResults(q, cached.songs || [], cached.playlists || []);
+    }
+  } catch {}
+
+  if (!hadCache) {
+    viewRoot.innerHTML = `<div style="padding:20px;"><h2>Searching "${escapeHtml(q)}"...</h2></div>`;
+  }
 
   try {
-    const res = await fetch(`${API_BASE}/api/search?q=${encodeURIComponent(q)}`);
+    const res = await fetchWithServerMonitor(`${API_BASE}/api/search?q=${encodeURIComponent(q)}`);
     const data = await res.json();
     const songs = data.songs || [];
     const playlists = data.playlists || [];
-
-    if (!songs.length && !playlists.length) {
-      viewRoot.innerHTML = `<div style="padding:24px;"><h2>No results found for "${escapeHtml(q)}"</h2></div>`;
-      return;
-    }
-
-    let html = `<div style="padding:16px 20px;">
-      <h2 style="margin-bottom:12px;">Songs for "${escapeHtml(q)}"</h2>
-      <div id="search-songs-list">${songs.map((s) => songRowHtml(s)).join("")}</div>`;
-
-    if (playlists.length) {
-      html += `<h2 style="margin:24px 0 12px;">YouTube Music Playlists</h2>
-        <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(160px, 1fr)); gap:14px;">
-          ${playlists
-            .map(
-              (pl) => `
-            <div class="yt-playlist-card" data-yt-pl="${escapeHtml(pl.id)}" style="background:#141414; padding:10px; border-radius:10px; cursor:pointer;">
-              <img src="${escapeHtml(pl.thumbnail)}" alt="" referrerpolicy="no-referrer" style="width:100%; aspect-ratio:1/1; object-fit:cover; border-radius:8px; margin-bottom:8px;" />
-              <div style="font-weight:600; font-size:13px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(pl.title)}</div>
-              <div style="font-size:11.5px; opacity:0.6;">${escapeHtml(pl.author || "Playlist")}</div>
-            </div>
-          `
-            )
-            .join("")}
-        </div>`;
-    }
-    html += `</div>`;
-    viewRoot.innerHTML = html;
-
-    bindSongListEvents(document.getElementById("search-songs-list"), songs);
-    viewRoot.querySelectorAll("[data-yt-pl]").forEach((card) => {
-      card.onclick = () => loadRemotePlaylist(card.dataset.ytPl);
-    });
+    localStorage.setItem(cacheKey, JSON.stringify({ ts: Date.now(), songs, playlists }));
+    paintSearchResults(q, songs, playlists);
   } catch (err) {
-    viewRoot.innerHTML = `<div style="padding:24px;"><h2>Search failed</h2><p style="opacity:0.7;">${escapeHtml(err.message)}</p></div>`;
+    if (!hadCache) {
+      viewRoot.innerHTML = `<div style="padding:24px;"><h2>Search waiting for server...</h2><p style="opacity:0.7;">${escapeHtml(err.message)}</p></div>`;
+    }
   }
 }
 
 async function loadRemotePlaylist(id) {
   viewRoot.innerHTML = `<div style="padding:20px;"><h2>Loading playlist...</h2></div>`;
   try {
-    const res = await fetch(`${API_BASE}/api/playlist/${encodeURIComponent(id)}`);
+    const res = await fetchWithServerMonitor(`${API_BASE}/api/playlist/${encodeURIComponent(id)}`);
     const data = await res.json();
     const tracks = data.tracks || [];
     viewRoot.innerHTML = `
@@ -535,7 +642,7 @@ async function loadRemotePlaylist(id) {
       </div>
     `;
     bindSongListEvents(document.getElementById("remote-pl-tracks"), tracks);
-  } catch (err) {
+  } catch {
     viewRoot.innerHTML = `<div style="padding:24px;"><h2>Failed to load playlist</h2></div>`;
   }
 }
@@ -592,7 +699,6 @@ function renderUserPlaylistView(playlistId) {
   }
 }
 
-// Search form & suggestions
 document.getElementById("topbar-search-form").onsubmit = (e) => {
   e.preventDefault();
   executeSearch(searchInput.value);
@@ -632,7 +738,6 @@ searchClearBtn.onclick = () => {
   suggestionsBox.classList.add("hidden");
 };
 
-// Navigation & Modal buttons
 document.querySelectorAll("[data-nav]").forEach((btn) => {
   btn.onclick = () => {
     const nav = btn.dataset.nav;
@@ -667,7 +772,6 @@ document.getElementById("modal-form").onsubmit = (e) => {
   modal.classList.add("hidden");
 };
 
-// Unified Player Controls (HTML5 + YouTube Fallback)
 function togglePlay() {
   if (state.engine === "yt" && ytPlayer?.getPlayerState) {
     const st = ytPlayer.getPlayerState();
@@ -764,7 +868,9 @@ const queuePanel = document.getElementById("queue-panel");
 document.getElementById("player-queue-btn").onclick = () => queuePanel.classList.toggle("open");
 document.getElementById("queue-close-btn").onclick = () => queuePanel.classList.remove("open");
 
-// Preload YouTube IFrame API & boot app
+// Proactive health ping on startup to detect Render sleep state
+fetchWithServerMonitor(`${API_BASE}/api/health`).catch(() => {});
+
 ensureYtPlayer();
 renderSidebar();
 renderHomeView();

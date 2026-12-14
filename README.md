@@ -1,134 +1,131 @@
-# KZCORD
+# KZCORD — Private Cloud-Synced Music Streaming Web App
 
-A private, ad-free music streaming web app powered by YouTube Music (`youtubei.js`) with a dark red and black **Redwave** interface. Designed for small private groups (~10 users), with zero paid APIs, zero ads, and no frontend build step.
-
-## Features
-
-- **Home & Mood Picks**: Greeting, genre/mood chips (*Bollywood hits*, *Punjabi*, *Lo-fi*, *Hip-hop*, *Romantic*, *Workout*, *Devotional*, *English pop*), and local **Recently played** history.
-- **Search & Live Suggestions**: Debounced search suggestions plus categorized results for **Songs**, **Albums**, **Artists**, and **Playlists**.
-- **Range-Proxied Audio Streaming**: Server-side proxy (`GET /api/stream/:videoId`) with 30-minute in-memory URL caching, client fallback (`IOS` -> `ANDROID` -> `TV` -> `WEB` -> optional `yt-dlp`), and HTTP `Range` support for instant seeking.
-- **Playlists & Likes**: Save **Liked Songs** and create, rename, or delete custom playlists locally in `localStorage`.
-- **Queue, Shortcuts & Lock-Screen Controls**: Slide-in queue drawer, shuffle, repeat (`off` / `all` / `one`), Media Session API controls, and keyboard shortcuts (`Space`, `Shift+ArrowRight`, `Shift+ArrowLeft`, `M`).
-- **Mobile Ready**: Compact mini-player, full-screen expanded player, and bottom navigation under `768px`.
+**KZCORD** is a lightweight, private, ad-free music streaming web application built with a split-stack architecture (Vercel static frontend, Render Node.js/Express backend, and Firebase Authentication + Firestore cloud sync).
 
 ---
 
-## Local Setup
+## Architecture & Tech Stack
 
-Requires **Node.js 18+** (tested on Node 18, 20, and 22).
-
-```bash
-npm install
-npm start
-```
-
-Open `http://localhost:3000` in your browser.
-
-### Optional: Install `yt-dlp` as a fallback
-
-If `youtubei.js` fails to resolve a track on certain videos, KZCORD automatically checks whether `yt-dlp` is available on your system `PATH` and uses `yt-dlp -f bestaudio -g <videoId>` as a last fallback.
-
----
-
-## Environment Variables
-
-| Variable | Default | Description |
+| Layer | Technology / Service | Role |
 | :--- | :--- | :--- |
-| `PORT` | `3000` | Port the Express server listens on (`0.0.0.0`). |
-| `APP_PASSWORD` | *(empty)* | Optional shared password for private access. When set, visitors must enter it once (saved in `localStorage`). |
+| **Frontend** | HTML5, CSS3, Vanilla ES Modules (`public/`) | UI shell, dual-engine audio player, local caching, and playlist manager |
+| **Frontend Hosting** | **Vercel** | Serves the `public/` directory globally over HTTPS (`kzcode.vercel.app`) |
+| **Backend API** | **Node.js + Express + `youtubei.js`** (`server.js`) | Metadata search, suggestions, album/playlist resolution, and range-forwarding audio proxy |
+| **Backend Hosting** | **Render** | Hosts the Express API (`music-website-3qz9.onrender.com`) |
+| **Auth & Cloud Sync** | **Firebase Auth & Cloud Firestore** | Google/Email login and real-time sync of Liked Songs and Custom Playlists |
+| **Keep-Alive Monitor** | **UptimeRobot** | Pings `/api/health` every 5 minutes to prevent Render free-tier cold starts |
 
-Example:
+---
 
-```bash
-PORT=3000 APP_PASSWORD=our-group-secret npm start
+## Project File Structure
+
+```text
+music-website/
+├── server.js                 # Express backend API, CORS rules, InnerTube search & /api/stream proxy
+├── package.json              # Node.js dependencies (express, youtubei.js)
+├── README.md                 # Setup documentation & legal notices
+└── public/                   # Vercel Root Directory (Static Frontend)
+    ├── index.html            # App shell, Render URL interceptor, profile menu & reboot banner
+    ├── style.css             # Dark theme styling & responsive desktop/mobile layout
+    ├── app.js                # Search, caching, dual-engine player (HTML5 + YT IFrame), playlists
+    ├── firebase-sync.js      # Firebase Google/Email authentication & Firestore storage sync
+    └── yt-audio.js           # Helper script for YouTube audio playback
 ```
 
 ---
 
-## Deployment
+## Complete Setup & Deployment Guide
 
-### 1. Render (Free Web Service)
-
-1. Push this project to a GitHub repository.
-2. In the Render dashboard, click **New +** -> **Web Service** and connect the repository.
-3. Configure:
-   - **Runtime**: `Node`
-   - **Build Command**: `npm install`
-   - **Start Command**: `npm start`
-   - **Instance Type**: `Free`
-4. Under **Environment**, add `APP_PASSWORD` with a strong shared password for your group (Render sets `PORT` automatically).
-5. Deploy. Note that Render's shared datacenter IPs may occasionally be blocked by YouTube for streaming; see [Troubleshooting](#troubleshooting-stream-fails) below.
-
-### 2. Oracle Cloud Free VM (Always Free Tier)
-
-1. Create an **Ubuntu** Always Free VM (AMD or ARM Ampere) and open ingress port `3000` (or `80`/`443` if placing Caddy/Nginx in front) in the VCN Security List and `ufw`.
-2. Install Node.js 20+:
+### 1. Local Development Setup
+1. Clone the repository and install dependencies:
    ```bash
-   curl -fsSL https://deb.nodesource.com/setup_20.x | sudo -E bash -
-   sudo apt-get install -y nodejs git
-   ```
-3. Clone your repo, install dependencies, and run with a process manager (or `systemd`):
-   ```bash
-   npm install --omit=dev
-   PORT=3000 APP_PASSWORD="your-password" node server.js
-   ```
-   To keep it running across reboots with `systemd`, create `/etc/systemd/system/kzcord.service`:
-   ```ini
-   [Unit]
-   Description=KZCORD Music Server
-   After=network.target
-
-   [Service]
-   WorkingDirectory=/home/ubuntu/kzcord
-   Environment=PORT=3000
-   Environment=APP_PASSWORD=your-password
-   ExecStart=/usr/bin/node server.js
-   Restart=always
-
-   [Install]
-   WantedBy=multi-user.target
-   ```
-   Then run:
-   ```bash
-   sudo systemctl enable --now kzcord
-   ```
-
-### 3. Home PC with Cloudflare Tunnel (Best for Reliability)
-
-Running KZCORD on a home PC or Raspberry Pi uses your **residential IP**, which avoids YouTube datacenter IP blocks completely and requires no router port forwarding.
-
-1. Start KZCORD locally:
-   ```bash
+   git clone https://github.com/ajay35et/music-website.git
+   cd music-website
    npm install
-   PORT=3000 APP_PASSWORD="your-password" npm start
    ```
-2. Install `cloudflared` ([Cloudflare Tunnel downloads](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/)).
-3. Start a quick temporary tunnel (no account required):
+2. Start the Node.js server locally:
    ```bash
-   cloudflared tunnel --url http://localhost:3000
+   node server.js
    ```
-   Or create a named persistent tunnel linked to your Cloudflare domain so your friends always have the same URL.
-4. Share the `https://...` tunnel URL and `APP_PASSWORD` with your group.
+3. Open `http://localhost:3000` in your browser.
 
 ---
 
-## Troubleshooting: Stream Fails
+### 2. Backend Deployment (Render)
+1. Create a new **Web Service** on [Render](https://render.com) connected to your GitHub repository.
+2. Configure the service:
+   - **Environment:** `Node`
+   - **Build Command:** `npm install`
+   - **Start Command:** `node server.js`
+3. *(Optional)* Add an environment variable `APP_PASSWORD` if you want a shared server lock screen before accessing the app.
+4. Ensure CORS is enabled in `server.js` so your Vercel frontend domain can communicate with Render's `/api/*` endpoints.
 
-If tracks show a **"Could not play..."** toast or `/api/stream/:videoId` returns HTTP `502`:
+---
 
-1. **Datacenter IP blocking (most common)**:
-   YouTube aggressively blocks audio stream extraction from cloud/datacenter IP ranges (Render, AWS, GCP, Oracle Cloud, Azure). Search and browsing may still work while `/api/stream/:videoId` fails with `"Streaming data not available"`.
-   - **Fix**: Host on a home PC/Pi with **Cloudflare Tunnel**, or install `yt-dlp` on the host machine.
-2. **Update `youtubei.js`**:
-   YouTube rotates player signatures and client parameters frequently. Update `youtubei.js` to the latest version and restart:
-   ```bash
-   npm install youtubei.js@latest
-   npm start
-   ```
-3. **Install or update `yt-dlp`**:
-   If `yt-dlp` is installed on the host, KZCORD automatically uses it as a fallback if all InnerTube clients (`IOS`, `ANDROID`, `TV`, `WEB`) fail:
-   ```bash
-   yt-dlp -U
-   ```
-4. **Rate limiting (`429`)**:
-   Each IP is limited to `120` API requests per minute. Wait a minute and retry if you see a rate-limit error.
+### 3. Frontend Deployment (Vercel)
+1. Import the same GitHub repository into [Vercel](https://vercel.com).
+2. Open **Project Settings → Build and Deployment**:
+   - **Root Directory:** Set to `public`
+   - **Framework Preset:** `Other`
+   - **Build Command / Output Directory:** Leave overrides **OFF**.
+3. Ensure `window.KZCORD_API_BASE` in `public/index.html` points to your live Render URL (`https://music-website-3qz9.onrender.com`).
+4. Deploy the project to obtain your live frontend URL (e.g., `https://kzcode.vercel.app`).
+
+---
+
+### 4. Firebase Authentication & Cloud Firestore Setup
+1. Go to the [Firebase Console](https://console.firebase.google.com) and open project **`music-site-8cd51`**.
+2. **Enable Sign-In Providers:**
+   - Navigate to **Authentication → Sign-in method** and enable **Google** and **Email/Password**.
+3. **Authorize Your Vercel Domain:**
+   - Navigate to **Authentication → Settings → Authorized domains → Add domain**.
+   - Add your Vercel domain (e.g., `kzcode.vercel.app`) so Google Sign-In popups work without `auth/unauthorized-domain` errors.
+4. **Publish OAuth Consent Screen (Google Cloud Console):**
+   - Open [Google Cloud Console](https://console.cloud.google.com) → **APIs & Services → OAuth consent screen / Audience**.
+   - Click **Publish App** so any user can sign in with Google without "unverified app" warnings.
+5. **Cloud Firestore Security Rules:**
+   - Navigate to **Firestore Database → Rules** and restrict user data so each user can only read/write their own document:
+     ```javascript
+     rules_version = '2';
+     service cloud.firestore {
+       match /databases/{database}/documents {
+         match /users/{userId} {
+           allow read, write: if request.auth != null && request.auth.uid == userId;
+         }
+       }
+     }
+     ```
+
+---
+
+### 5. Keep Render Awake 24/7 (UptimeRobot)
+Render's free tier spins down after 15 minutes of inactivity. To minimize cold starts:
+1. Create a free account at [UptimeRobot](https://uptimerobot.com).
+2. Click **+ Add New Monitor**:
+   - **Monitor Type:** `HTTP(s)`
+   - **URL:** `https://music-website-3qz9.onrender.com/api/health`
+   - **Monitoring Interval:** `5 minutes`
+3. If the server is ever rebooting or waking up, KZCORD automatically displays a live countdown banner (`Server is currently rebooting`) while serving cached home/search results.
+
+---
+
+## Key Features
+- **Instant Local Caching:** Home feed and search queries are cached in `localStorage` for zero-latency loading and refreshed silently in the background.
+- **Dual-Engine Audio Playback:** Streams audio via the Render `/api/stream/:videoId` proxy with an automatic client-side YouTube IFrame fallback if server IPs are rate-limited.
+- **Cloud-Synced Library:** Liked songs (`♥`) and custom playlists automatically sync to Firebase Firestore across desktop and mobile devices.
+- **Account & Profile Menu:** Top-right avatar dropdown displays user details, sync status, library counters, manual cache refresh, and logout.
+
+---
+
+## Legal & Copyright Disclaimer
+
+1. **Personal & Educational Use Only:**
+   KZCORD is developed strictly for personal, private, and educational purposes. It is not intended for commercial distribution, public broadcasting, or monetization.
+2. **Third-Party Content & Trademarks:**
+   - KZCORD does not host, store, or distribute any copyrighted audio or video files on its servers. All media metadata and streams are retrieved dynamically from third-party public APIs (YouTube / YouTube Music).
+   - All copyrights, trademarks, album artwork, and audio recordings belong exclusively to their respective artists, record labels, and copyright holders.
+   - "YouTube", "YouTube Music", "Google", and "Firebase" are registered trademarks of Google LLC.
+3. **Terms of Service Compliance:**
+   Users deploying or using this software are solely responsible for complying with YouTube's Terms of Service, Google API Services User Data Policy, and local copyright laws in their jurisdiction.
+4. **Software License:**
+   The original source code of this project is provided **"AS IS"**, without warranty of any kind, express or implied. The authors and contributors assume no liability for misuse or copyright infringement arising from third-party deployments.

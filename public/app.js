@@ -1,3 +1,8 @@
+// Agar user YouTube Playlist URL ya ID (PL...) paste kare to seedha load karein
+const plMatch = q.match(/[?&]list=([a-zA-Z0-9_-]+)/) || (q.startsWith("PL") ? [null, q] : null);
+if (plMatch && plMatch[1]) {
+  return loadRemotePlaylist(plMatch[1]);
+}
 const STORAGE_KEYS = {
   liked: "kzcord_liked_songs_v1",
   playlists: "kzcord_playlists_v1",

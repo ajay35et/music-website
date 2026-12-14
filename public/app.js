@@ -5,6 +5,8 @@ const STORAGE_KEYS = {
   volume: "kzcord_volume_v1"
 };
 
+const API_BASE = window.KZCORD_API_BASE || "https://music-website-3qz9.onrender.com";
+
 const state = {
   view: "home",
   likedSongs: JSON.parse(localStorage.getItem(STORAGE_KEYS.liked) || "[]"),
@@ -13,7 +15,8 @@ const state = {
   queue: [],
   currentIndex: -1,
   shuffle: false,
-  repeat: "off"
+  repeat: "off",
+  engine: "html5" // "html5" | "yt"
 };
 
 const audio = document.getElementById("audio-player");
@@ -22,6 +25,113 @@ const searchInput = document.getElementById("topbar-search-input");
 const searchClearBtn = document.getElementById("topbar-search-clear");
 const suggestionsBox = document.getElementById("topbar-suggestions");
 
+// --- Built-in YouTube IFrame Audio Engine (Zero Server IP Block) ---
+let ytPlayer = null;
+let ytReadyPromise = null;
+let ytProgressTimer = null;
+
+function ensureYtPlayer() {
+  if (ytReadyPromise) return ytReadyPromise;
+  ytReadyPromise = new Promise((resolve) => {
+    let holder = document.getElementById("kzcord-yt-hidden-host");
+    if (!holder) {
+      holder = document.createElement("div");
+      holder.id = "kzcord-yt-hidden-host";
+      holder.style.cssText = "position:fixed;width:1px;height:1px;opacity:0.01;pointer-events:none;bottom:0;right:0;z-index:-1;";
+      const inner = document.createElement("div");
+      inner.id = "kzcord-yt-iframe-target";
+      holder.appendChild(inner);
+      document.body.appendChild(holder);
+    }
+
+    const createInstance = () => {
+      ytPlayer = new window.YT.Player("kzcord-yt-iframe-target", {
+        height: "1",
+        width: "1",
+        playerVars: {
+          autoplay: 1,
+          controls: 0,
+          disablekb: 1,
+          fs: 0,
+          modestbranding: 1,
+          playsinline: 1,
+          rel: 0,
+          origin: window.location.origin
+        },
+        events: {
+          onReady: () => {
+            const vol = Math.round((Number(document.getElementById("player-volume")?.value || 0.85)) * 100);
+            ytPlayer.setVolume(vol);
+            resolve(ytPlayer);
+          },
+          onStateChange: (ev) => {
+            if (state.engine !== "yt") return;
+            if (ev.data === window.YT.PlayerState.PLAYING) {
+              syncPlayPauseIcons(true);
+              startYtTicker();
+            } else if (ev.data === window.YT.PlayerState.PAUSED) {
+              syncPlayPauseIcons(false);
+              stopYtTicker();
+            } else if (ev.data === window.YT.PlayerState.ENDED) {
+              stopYtTicker();
+              handleTrackEnded();
+            }
+          },
+          onError: () => {
+            if (state.engine === "yt") {
+              showToast("This track is restricted from embedding. Skipping...");
+            }
+          }
+        }
+      });
+    };
+
+    if (window.YT && window.YT.Player) {
+      createInstance();
+    } else {
+      const prevReady = window.onYouTubeIframeAPIReady;
+      window.onYouTubeIframeAPIReady = () => {
+        if (typeof prevReady === "function") prevReady();
+        createInstance();
+      };
+      if (!document.querySelector('script[src*="youtube.com/iframe_api"]')) {
+        const tag = document.createElement("script");
+        tag.src = "https://www.youtube.com/iframe_api";
+        document.head.appendChild(tag);
+      }
+    }
+  });
+  return ytReadyPromise;
+}
+
+function startYtTicker() {
+  stopYtTicker();
+  ytProgressTimer = setInterval(() => {
+    if (state.engine !== "yt" || !ytPlayer?.getCurrentTime) return;
+    const cur = ytPlayer.getCurrentTime() || 0;
+    const dur = ytPlayer.getDuration() || 0;
+    updateProgressUI(cur, dur);
+  }, 400);
+}
+
+function stopYtTicker() {
+  if (ytProgressTimer) {
+    clearInterval(ytProgressTimer);
+    ytProgressTimer = null;
+  }
+}
+
+async function playViaYtFallback(videoId) {
+  state.engine = "yt";
+  audio.pause();
+  audio.removeAttribute("src");
+  const player = await ensureYtPlayer();
+  player.loadVideoById(videoId);
+  player.playVideo();
+  syncPlayPauseIcons(true);
+}
+
+// --- State & Storage Helpers ---
 function saveState() {
   localStorage.setItem(STORAGE_KEYS.liked, JSON.stringify(state.likedSongs));
   localStorage.setItem(STORAGE_KEYS.playlists, JSON.stringify(state.playlists));
@@ -49,6 +159,14 @@ function formatTime(sec) {
 function artistNames(song) {
   if (!song?.artists?.length) return "Unknown artist";
   return song.artists.map((a) => a.name).join(", ");
+}
+
+function escapeHtml(str) {
+  return String(str || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
 }
 
 function isLiked(id) {
@@ -123,15 +241,7 @@ function renderSidebar() {
   });
 }
 
-function escapeHtml(str) {
-  return String(str || "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
-}
-
-function songRowHtml(song, index, listName = "default") {
+function songRowHtml(song) {
   const liked = isLiked(song.id);
   return `
     <div class="track-row" data-song-id="${escapeHtml(song.id)}" style="display:flex; align-items:center; gap:12px; padding:10px 12px; border-radius:10px; cursor:pointer; border-bottom:1px solid rgba(255,255,255,0.05);">
@@ -150,6 +260,7 @@ function songRowHtml(song, index, listName = "default") {
 }
 
 function bindSongListEvents(container, songs) {
+  if (!container) return;
   container.querySelectorAll(".track-row").forEach((row, idx) => {
     row.onclick = (e) => {
       if (e.target.closest(".row-like-btn") || e.target.closest(".row-add-pl-btn")) return;
@@ -207,13 +318,33 @@ async function playCurrentTrack() {
   updateNowPlayingUI(track);
   renderQueue();
 
-  audio.src = `/api/stream/${encodeURIComponent(track.id)}`;
+  // Stop any active YouTube playback before starting new track
+  stopYtTicker();
+  if (ytPlayer?.stopVideo) {
+    try { ytPlayer.stopVideo(); } catch {}
+  }
+
+  state.engine = "html5";
+  const streamUrl = `${API_BASE}/api/stream/${encodeURIComponent(track.id)}`;
+  let switchedToFallback = false;
+
+  const triggerFallback = () => {
+    if (switchedToFallback) return;
+    switchedToFallback = true;
+    console.warn("[KZCORD] Direct stream failed, using YouTube audio player...");
+    playViaYtFallback(track.id);
+  };
+
+  audio.onerror = triggerFallback;
+  audio.pause();
+  audio.src = streamUrl;
+  audio.load();
+
   try {
     await audio.play();
     syncPlayPauseIcons(true);
   } catch (err) {
-    console.error("[KZCORD] Playback error:", err);
-    showToast("Loading stream... please wait or try another song");
+    triggerFallback();
   }
 }
 
@@ -269,6 +400,22 @@ function syncPlayPauseIcons(isPlaying) {
   });
 }
 
+function updateProgressUI(cur, dur) {
+  const pct = dur ? (cur / dur) * 100 : 0;
+  const setTxt = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val; };
+  const setVal = (id, val) => { const el = document.getElementById(id); if (el) el.value = String(val); };
+
+  setTxt("player-current-time", formatTime(cur));
+  setTxt("player-duration", formatTime(dur));
+  setVal("player-seek", pct);
+  setTxt("mfp-current-time", formatTime(cur));
+  setTxt("mfp-duration", formatTime(dur));
+  setVal("mfp-seek", pct);
+
+  const miniFill = document.getElementById("mobile-mini-progress-fill");
+  if (miniFill) miniFill.style.width = `${pct}%`;
+}
+
 function renderQueue() {
   const body = document.getElementById("queue-body");
   if (!body) return;
@@ -299,7 +446,7 @@ async function renderHomeView() {
   viewRoot.innerHTML = `<div style="padding:20px;"><h2>Loading trending songs...</h2></div>`;
 
   try {
-    const res = await fetch("/api/search?q=top+bollywood+hindi+hits+2026&type=song");
+    const res = await fetch(`${API_BASE}/api/search?q=top+bollywood+hindi+hits+2026&type=song`);
     const data = await res.json();
     const songs = data.songs || data.items || [];
 
@@ -307,11 +454,11 @@ async function renderHomeView() {
     if (state.recentSongs.length) {
       html += `<h2 style="margin-bottom:12px;">Recently Played</h2><div id="home-recent-list" style="margin-bottom:24px;">${state.recentSongs
         .slice(0, 5)
-        .map((s, i) => songRowHtml(s, i))
+        .map((s) => songRowHtml(s))
         .join("")}</div>`;
     }
     html += `<h2 style="margin-bottom:12px;">Trending on KZCORD</h2><div id="home-trending-list">${songs
-      .map((s, i) => songRowHtml(s, i))
+      .map((s) => songRowHtml(s))
       .join("")}</div></div>`;
 
     viewRoot.innerHTML = html;
@@ -332,7 +479,7 @@ async function executeSearch(query) {
   viewRoot.innerHTML = `<div style="padding:20px;"><h2>Searching "${escapeHtml(q)}"...</h2></div>`;
 
   try {
-    const res = await fetch(`/api/search?q=${encodeURIComponent(q)}`);
+    const res = await fetch(`${API_BASE}/api/search?q=${encodeURIComponent(q)}`);
     const data = await res.json();
     const songs = data.songs || [];
     const playlists = data.playlists || [];
@@ -344,7 +491,7 @@ async function executeSearch(query) {
 
     let html = `<div style="padding:16px 20px;">
       <h2 style="margin-bottom:12px;">Songs for "${escapeHtml(q)}"</h2>
-      <div id="search-songs-list">${songs.map((s, i) => songRowHtml(s, i)).join("")}</div>`;
+      <div id="search-songs-list">${songs.map((s) => songRowHtml(s)).join("")}</div>`;
 
     if (playlists.length) {
       html += `<h2 style="margin:24px 0 12px;">YouTube Music Playlists</h2>
@@ -377,14 +524,14 @@ async function executeSearch(query) {
 async function loadRemotePlaylist(id) {
   viewRoot.innerHTML = `<div style="padding:20px;"><h2>Loading playlist...</h2></div>`;
   try {
-    const res = await fetch(`/api/playlist/${encodeURIComponent(id)}`);
+    const res = await fetch(`${API_BASE}/api/playlist/${encodeURIComponent(id)}`);
     const data = await res.json();
     const tracks = data.tracks || [];
     viewRoot.innerHTML = `
       <div style="padding:16px 20px;">
         <h2 style="margin-bottom:4px;">${escapeHtml(data.title || "Playlist")}</h2>
         <p style="opacity:0.65; font-size:13px; margin-bottom:16px;">${tracks.length} tracks</p>
-        <div id="remote-pl-tracks">${tracks.map((s, i) => songRowHtml(s, i)).join("")}</div>
+        <div id="remote-pl-tracks">${tracks.map((s) => songRowHtml(s)).join("")}</div>
       </div>
     `;
     bindSongListEvents(document.getElementById("remote-pl-tracks"), tracks);
@@ -401,7 +548,7 @@ function renderLikedView() {
       <div id="liked-songs-list">
         ${
           state.likedSongs.length
-            ? state.likedSongs.map((s, i) => songRowHtml(s, i)).join("")
+            ? state.likedSongs.map((s) => songRowHtml(s)).join("")
             : `<p style="opacity:0.65;">No liked songs yet. Click the ♡ button on any song to save it here.</p>`
         }
       </div>
@@ -426,7 +573,7 @@ function renderUserPlaylistView(playlistId) {
       <div id="user-pl-tracks">
         ${
           pl.tracks.length
-            ? pl.tracks.map((s, i) => songRowHtml(s, i)).join("")
+            ? pl.tracks.map((s) => songRowHtml(s)).join("")
             : `<p style="opacity:0.65;">This playlist is empty. Search for songs and click "+" to add them here.</p>`
         }
       </div>
@@ -462,7 +609,7 @@ searchInput.oninput = () => {
   }
   sugTimer = setTimeout(async () => {
     try {
-      const res = await fetch(`/api/suggest?q=${encodeURIComponent(q)}`);
+      const res = await fetch(`${API_BASE}/api/suggest?q=${encodeURIComponent(q)}`);
       const data = await res.json();
       if (!data.suggestions?.length) return suggestionsBox.classList.add("hidden");
       suggestionsBox.innerHTML = data.suggestions
@@ -520,8 +667,19 @@ document.getElementById("modal-form").onsubmit = (e) => {
   modal.classList.add("hidden");
 };
 
-// Player controls
-const togglePlay = () => {
+// Unified Player Controls (HTML5 + YouTube Fallback)
+function togglePlay() {
+  if (state.engine === "yt" && ytPlayer?.getPlayerState) {
+    const st = ytPlayer.getPlayerState();
+    if (st === window.YT.PlayerState.PLAYING) {
+      ytPlayer.pauseVideo();
+      syncPlayPauseIcons(false);
+    } else {
+      ytPlayer.playVideo();
+      syncPlayPauseIcons(true);
+    }
+    return;
+  }
   if (!audio.src) return;
   if (audio.paused) {
     audio.play().then(() => syncPlayPauseIcons(true)).catch(() => {});
@@ -529,61 +687,72 @@ const togglePlay = () => {
     audio.pause();
     syncPlayPauseIcons(false);
   }
-};
+}
 
 document.getElementById("player-play-btn").onclick = togglePlay;
 document.getElementById("mobile-mini-play").onclick = togglePlay;
 document.getElementById("mfp-play-btn").onclick = togglePlay;
 
-const playNext = () => {
+function playNext() {
   if (!state.queue.length) return;
-  state.currentIndex = (state.currentIndex + 1) % state.queue.length;
+  if (state.shuffle && state.queue.length > 1) {
+    state.currentIndex = Math.floor(Math.random() * state.queue.length);
+  } else {
+    state.currentIndex = (state.currentIndex + 1) % state.queue.length;
+  }
   playCurrentTrack();
-};
-const playPrev = () => {
+}
+
+function playPrev() {
   if (!state.queue.length) return;
   state.currentIndex = (state.currentIndex - 1 + state.queue.length) % state.queue.length;
   playCurrentTrack();
-};
+}
+
+function handleTrackEnded() {
+  if (state.repeat === "one") {
+    if (state.engine === "yt" && ytPlayer?.seekTo) {
+      ytPlayer.seekTo(0, true);
+      ytPlayer.playVideo();
+    } else {
+      audio.currentTime = 0;
+      audio.play();
+    }
+  } else {
+    playNext();
+  }
+}
 
 document.getElementById("player-next-btn").onclick = playNext;
 document.getElementById("mfp-next-btn").onclick = playNext;
 document.getElementById("player-prev-btn").onclick = playPrev;
 document.getElementById("mfp-prev-btn").onclick = playPrev;
 
-audio.onended = () => {
-  if (state.repeat === "one") {
-    audio.currentTime = 0;
-    audio.play();
-  } else {
-    playNext();
-  }
-};
-
+audio.onended = handleTrackEnded;
 audio.ontimeupdate = () => {
-  const cur = audio.currentTime || 0;
-  const dur = audio.duration || 0;
-  const pct = dur ? (cur / dur) * 100 : 0;
-  document.getElementById("player-current-time").textContent = formatTime(cur);
-  document.getElementById("player-duration").textContent = formatTime(dur);
-  document.getElementById("player-seek").value = String(pct);
-  document.getElementById("mfp-current-time").textContent = formatTime(cur);
-  document.getElementById("mfp-duration").textContent = formatTime(dur);
-  document.getElementById("mfp-seek").value = String(pct);
-  const miniFill = document.getElementById("mobile-mini-progress-fill");
-  if (miniFill) miniFill.style.width = `${pct}%`;
+  if (state.engine !== "html5") return;
+  updateProgressUI(audio.currentTime || 0, audio.duration || 0);
 };
 
-document.getElementById("player-seek").oninput = (e) => {
-  if (audio.duration) audio.currentTime = (Number(e.target.value) / 100) * audio.duration;
-};
-document.getElementById("mfp-seek").oninput = (e) => {
-  if (audio.duration) audio.currentTime = (Number(e.target.value) / 100) * audio.duration;
-};
+function handleSeekInput(pct) {
+  if (state.engine === "yt" && ytPlayer?.getDuration) {
+    const dur = ytPlayer.getDuration() || 0;
+    if (dur) ytPlayer.seekTo((pct / 100) * dur, true);
+    return;
+  }
+  if (audio.duration) {
+    audio.currentTime = (pct / 100) * audio.duration;
+  }
+}
+
+document.getElementById("player-seek").oninput = (e) => handleSeekInput(Number(e.target.value));
+document.getElementById("mfp-seek").oninput = (e) => handleSeekInput(Number(e.target.value));
 
 const volSlider = document.getElementById("player-volume");
 volSlider.oninput = () => {
-  audio.volume = Number(volSlider.value);
+  const v = Number(volSlider.value);
+  audio.volume = v;
+  if (ytPlayer?.setVolume) ytPlayer.setVolume(Math.round(v * 100));
 };
 
 ["player-like-btn", "mobile-mini-like", "mfp-like-btn"].forEach((id) => {
@@ -595,6 +764,7 @@ const queuePanel = document.getElementById("queue-panel");
 document.getElementById("player-queue-btn").onclick = () => queuePanel.classList.toggle("open");
 document.getElementById("queue-close-btn").onclick = () => queuePanel.classList.remove("open");
 
-// Boot app
+// Preload YouTube IFrame API & boot app
+ensureYtPlayer();
 renderSidebar();
 renderHomeView();

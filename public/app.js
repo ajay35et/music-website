@@ -1,189 +1,600 @@
-import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
-import {
-  getAuth,
-  GoogleAuthProvider,
-  signInWithPopup,
-  signInWithEmailAndPassword,
-  createUserWithEmailAndPassword,
-  onAuthStateChanged,
-  signOut
-} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
-import {
-  getFirestore,
-  doc,
-  getDoc,
-  setDoc
-} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
-
-const firebaseConfig = {
-  apiKey: "AIzaSyCiEhXfYTzHvzgTzV5cq9yEx3LEL6CoXDs",
-  authDomain: "music-site-8cd51.firebaseapp.com",
-  projectId: "music-site-8cd51",
-  storageBucket: "music-site-8cd51.firebasestorage.app",
-  messagingSenderId: "321203211840",
-  appId: "1:321203211840:web:7761ba4b2ae0effd6c99a5",
-  measurementId: "G-TWYWQ4HK88"
+const STORAGE_KEYS = {
+  liked: "kzcord_liked_songs_v1",
+  playlists: "kzcord_playlists_v1",
+  recent: "kzcord_recent_songs_v1",
+  volume: "kzcord_volume_v1"
 };
 
-const app = initializeApp(firebaseConfig);
-const auth = getAuth(app);
-const db = getFirestore(app);
-
-const googleProvider = new GoogleAuthProvider();
-
-const gate = document.getElementById("firebase-auth-gate");
-const errBox = document.getElementById("fb-auth-error");
-const accountBtn = document.getElementById("fb-account-btn");
-
-function revealAppShell() {
-  if (gate) gate.classList.add("hidden");
-  const shell = document.getElementById("app-shell");
-  const player = document.getElementById("player-bar");
-  const mobileNav = document.getElementById("mobile-nav");
-  if (shell) shell.classList.remove("hidden");
-  if (player) player.classList.remove("hidden");
-  if (mobileNav) mobileNav.classList.remove("hidden");
-}
-
-function showError(msg) {
-  if (!errBox) return;
-  errBox.textContent = msg;
-  errBox.classList.remove("hidden");
-}
-
-function clearError() {
-  if (!errBox) return;
-  errBox.textContent = "";
-  errBox.classList.add("hidden");
-}
-
-async function pullUserData(uid) {
-  try {
-    const snap = await getDoc(doc(db, "users", uid));
-    if (snap.exists() && snap.data().storageBackup) {
-      let changed = false;
-      for (const [k, v] of Object.entries(snap.data().storageBackup)) {
-        if (typeof v === "string" && localStorage.getItem(k) !== v) {
-          origSetItem(k, v);
-          changed = true;
-        }
-      }
-      if (changed && !sessionStorage.getItem("kzcord_synced_once")) {
-        sessionStorage.setItem("kzcord_synced_once", "true");
-        window.location.reload();
-      }
-    }
-  } catch (e) {
-    console.warn("[KZCORD] Firestore pull error:", e);
-  }
-}
-
-async function pushUserData(uid) {
-  try {
-    const backup = {};
-    for (let i = 0; i < localStorage.length; i++) {
-      const k = localStorage.key(i);
-      if (k) {
-        backup[k] = localStorage.getItem(k);
-      }
-    }
-    await setDoc(doc(db, "users", uid), {
-      email: auth.currentUser?.email || "",
-      name: auth.currentUser?.displayName || "",
-      updatedAt: new Date().toISOString(),
-      storageBackup: backup
-    }, { merge: true });
-  } catch (e) {
-    console.warn("[KZCORD] Firestore push error:", e);
-  }
-}
-
-const origSetItem = localStorage.setItem.bind(localStorage);
-localStorage.setItem = (k, v) => {
-  origSetItem(k, v);
-  if (auth.currentUser) {
-    clearTimeout(window.__kzSyncDebounce);
-    window.__kzSyncDebounce = setTimeout(() => pushUserData(auth.currentUser.uid), 1000);
-  }
+const state = {
+  view: "home",
+  likedSongs: JSON.parse(localStorage.getItem(STORAGE_KEYS.liked) || "[]"),
+  playlists: JSON.parse(localStorage.getItem(STORAGE_KEYS.playlists) || "[]"),
+  recentSongs: JSON.parse(localStorage.getItem(STORAGE_KEYS.recent) || "[]"),
+  queue: [],
+  currentIndex: -1,
+  shuffle: false,
+  repeat: "off"
 };
 
-onAuthStateChanged(auth, async (user) => {
-  if (user) {
-    revealAppShell();
-    if (accountBtn) {
-      const label = user.displayName || user.email?.split("@")[0] || "Account";
-      accountBtn.textContent = `${label} · Logout`;
-      accountBtn.onclick = () => {
-        sessionStorage.removeItem("kzcord_synced_once");
-        signOut(auth);
-      };
-    }
-    await pullUserData(user.uid);
-    await pushUserData(user.uid);
+const audio = document.getElementById("audio-player");
+const viewRoot = document.getElementById("view-root");
+const searchInput = document.getElementById("topbar-search-input");
+const searchClearBtn = document.getElementById("topbar-search-clear");
+const suggestionsBox = document.getElementById("topbar-suggestions");
+
+function saveState() {
+  localStorage.setItem(STORAGE_KEYS.liked, JSON.stringify(state.likedSongs));
+  localStorage.setItem(STORAGE_KEYS.playlists, JSON.stringify(state.playlists));
+  localStorage.setItem(STORAGE_KEYS.recent, JSON.stringify(state.recentSongs.slice(0, 30)));
+  renderSidebar();
+}
+
+function showToast(msg) {
+  const container = document.getElementById("toast-container");
+  if (!container) return;
+  const el = document.createElement("div");
+  el.className = "toast";
+  el.textContent = msg;
+  container.appendChild(el);
+  setTimeout(() => el.remove(), 3000);
+}
+
+function formatTime(sec) {
+  if (!Number.isFinite(sec) || sec <= 0) return "0:00";
+  const m = Math.floor(sec / 60);
+  const s = Math.floor(sec % 60);
+  return `${m}:${s < 10 ? "0" : ""}${s}`;
+}
+
+function artistNames(song) {
+  if (!song?.artists?.length) return "Unknown artist";
+  return song.artists.map((a) => a.name).join(", ");
+}
+
+function isLiked(id) {
+  return state.likedSongs.some((s) => s.id === id);
+}
+
+function toggleLike(song) {
+  if (!song?.id) return;
+  const idx = state.likedSongs.findIndex((s) => s.id === song.id);
+  if (idx >= 0) {
+    state.likedSongs.splice(idx, 1);
+    showToast("Removed from Liked Songs");
   } else {
-    if (accountBtn) {
-      accountBtn.textContent = "Sign In";
-      accountBtn.onclick = () => {
-        clearError();
-        if (gate) gate.classList.remove("hidden");
-      };
-    }
-    if (!sessionStorage.getItem("kzcord_guest_mode")) {
-      if (gate) gate.classList.remove("hidden");
-    } else {
-      revealAppShell();
-    }
+    state.likedSongs.unshift(song);
+    showToast("Added to Liked Songs");
   }
+  saveState();
+  updatePlayerLikeUI();
+  if (state.view === "liked") renderLikedView();
+}
+
+function addToPlaylist(playlistId, song) {
+  const pl = state.playlists.find((p) => p.id === playlistId);
+  if (!pl) return;
+  if (pl.tracks.some((t) => t.id === song.id)) {
+    return showToast("Already in playlist");
+  }
+  pl.tracks.push(song);
+  saveState();
+  showToast(`Added to ${pl.name}`);
+}
+
+function createPlaylist(name) {
+  const clean = name.trim();
+  if (!clean) return;
+  const pl = {
+    id: "pl_" + Date.now(),
+    name: clean,
+    tracks: []
+  };
+  state.playlists.unshift(pl);
+  saveState();
+  showToast(`Created "${clean}"`);
+  renderUserPlaylistView(pl.id);
+}
+
+function renderSidebar() {
+  const countEl = document.getElementById("sidebar-liked-count");
+  if (countEl) countEl.textContent = String(state.likedSongs.length);
+
+  const listEl = document.getElementById("sidebar-playlists");
+  if (!listEl) return;
+
+  if (!state.playlists.length) {
+    listEl.innerHTML = `<div style="padding: 10px 12px; font-size: 12.5px; opacity: 0.6;">No playlists yet. Click "+ New playlist" above.</div>`;
+    return;
+  }
+
+  listEl.innerHTML = state.playlists
+    .map(
+      (pl) => `
+      <button type="button" class="nav-item" data-user-playlist="${pl.id}">
+        <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(pl.name)}</span>
+        <span class="nav-count tabular-nums">${pl.tracks.length}</span>
+      </button>
+    `
+    )
+    .join("");
+
+  listEl.querySelectorAll("[data-user-playlist]").forEach((btn) => {
+    btn.onclick = () => renderUserPlaylistView(btn.dataset.userPlaylist);
+  });
+}
+
+function escapeHtml(str) {
+  return String(str || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function songRowHtml(song, index, listName = "default") {
+  const liked = isLiked(song.id);
+  return `
+    <div class="track-row" data-song-id="${escapeHtml(song.id)}" style="display:flex; align-items:center; gap:12px; padding:10px 12px; border-radius:10px; cursor:pointer; border-bottom:1px solid rgba(255,255,255,0.05);">
+      <img src="${escapeHtml(song.thumbnail)}" alt="" referrerpolicy="no-referrer" style="width:44px; height:44px; border-radius:6px; object-fit:cover; background:#1a1a1a; flex-shrink:0;" />
+      <div style="flex:1; min-width:0;">
+        <div style="font-weight:600; font-size:14px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(song.title)}</div>
+        <div style="font-size:12.5px; opacity:0.65; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(artistNames(song))}</div>
+      </div>
+      <span class="tabular-nums" style="font-size:12px; opacity:0.6;">${formatTime(song.durationSeconds)}</span>
+      <button type="button" class="icon-btn row-like-btn" data-id="${escapeHtml(song.id)}" title="Like" style="color:${liked ? "#e11d2e" : "inherit"};">
+        ${liked ? "♥" : "♡"}
+      </button>
+      <button type="button" class="icon-btn row-add-pl-btn" data-id="${escapeHtml(song.id)}" title="Add to playlist">+</button>
+    </div>
+  `;
+}
+
+function bindSongListEvents(container, songs) {
+  container.querySelectorAll(".track-row").forEach((row, idx) => {
+    row.onclick = (e) => {
+      if (e.target.closest(".row-like-btn") || e.target.closest(".row-add-pl-btn")) return;
+      playFromList(songs, idx);
+    };
+  });
+
+  container.querySelectorAll(".row-like-btn").forEach((btn) => {
+    btn.onclick = (e) => {
+      e.stopPropagation();
+      const song = songs.find((s) => s.id === btn.dataset.id);
+      if (song) {
+        toggleLike(song);
+        btn.textContent = isLiked(song.id) ? "♥" : "♡";
+        btn.style.color = isLiked(song.id) ? "#e11d2e" : "inherit";
+      }
+    };
+  });
+
+  container.querySelectorAll(".row-add-pl-btn").forEach((btn) => {
+    btn.onclick = (e) => {
+      e.stopPropagation();
+      const song = songs.find((s) => s.id === btn.dataset.id);
+      if (!song) return;
+      if (!state.playlists.length) {
+        const name = prompt("Enter a name for your first playlist:");
+        if (name) {
+          createPlaylist(name);
+          addToPlaylist(state.playlists[0].id, song);
+        }
+        return;
+      }
+      const names = state.playlists.map((p, i) => `${i + 1}. ${p.name}`).join("\n");
+      const choice = prompt(`Add "${song.title}" to playlist number:\n${names}`);
+      const chosenIdx = Number.parseInt(choice, 10) - 1;
+      if (state.playlists[chosenIdx]) {
+        addToPlaylist(state.playlists[chosenIdx].id, song);
+      }
+    };
+  });
+}
+
+async function playFromList(songs, index) {
+  state.queue = [...songs];
+  state.currentIndex = index;
+  await playCurrentTrack();
+}
+
+async function playCurrentTrack() {
+  const track = state.queue[state.currentIndex];
+  if (!track) return;
+
+  state.recentSongs = [track, ...state.recentSongs.filter((s) => s.id !== track.id)].slice(0, 30);
+  saveState();
+  updateNowPlayingUI(track);
+  renderQueue();
+
+  audio.src = `/api/stream/${encodeURIComponent(track.id)}`;
+  try {
+    await audio.play();
+    syncPlayPauseIcons(true);
+  } catch (err) {
+    console.error("[KZCORD] Playback error:", err);
+    showToast("Loading stream... please wait or try another song");
+  }
+}
+
+function updateNowPlayingUI(track) {
+  const setTxt = (id, val) => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = val;
+  };
+  setTxt("player-title", track.title);
+  setTxt("player-artist", artistNames(track));
+  setTxt("mfp-title", track.title);
+  setTxt("mfp-artist", artistNames(track));
+
+  ["player-art", "mfp-art"].forEach((id) => {
+    const img = document.getElementById(id);
+    if (img && track.thumbnail) {
+      img.src = track.thumbnail;
+      img.classList.remove("hidden");
+    }
+  });
+  ["player-art-fallback", "mfp-art-fallback"].forEach((id) => {
+    const fb = document.getElementById(id);
+    if (fb && track.thumbnail) fb.classList.add("hidden");
+  });
+
+  const likeBtn = document.getElementById("player-like-btn");
+  const mLikeBtn = document.getElementById("mobile-mini-like");
+  if (likeBtn) likeBtn.disabled = false;
+  if (mLikeBtn) mLikeBtn.disabled = false;
+  updatePlayerLikeUI();
+}
+
+function updatePlayerLikeUI() {
+  const track = state.queue[state.currentIndex];
+  const liked = track ? isLiked(track.id) : false;
+  ["player-like-btn", "mobile-mini-like", "mfp-like-btn"].forEach((id) => {
+    const btn = document.getElementById(id);
+    if (btn) btn.style.color = liked ? "#e11d2e" : "inherit";
+  });
+}
+
+function syncPlayPauseIcons(isPlaying) {
+  const pairs = [
+    ["player-play-icon", "player-pause-icon"],
+    ["mobile-mini-play-icon", "mobile-mini-pause-icon"],
+    ["mfp-play-icon", "mfp-pause-icon"]
+  ];
+  pairs.forEach(([playId, pauseId]) => {
+    const p1 = document.getElementById(playId);
+    const p2 = document.getElementById(pauseId);
+    if (p1) p1.classList.toggle("hidden", isPlaying);
+    if (p2) p2.classList.toggle("hidden", !isPlaying);
+  });
+}
+
+function renderQueue() {
+  const body = document.getElementById("queue-body");
+  if (!body) return;
+  if (!state.queue.length) {
+    body.innerHTML = `<div style="padding:16px; opacity:0.6; font-size:13px;">Queue is empty.</div>`;
+    return;
+  }
+  body.innerHTML = state.queue
+    .map(
+      (t, i) => `
+      <div class="queue-item" data-q-idx="${i}" style="padding:8px 12px; cursor:pointer; border-radius:8px; background:${i === state.currentIndex ? "rgba(225,29,46,0.18)" : "transparent"};">
+        <div style="font-size:13px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(t.title)}</div>
+        <div style="font-size:11.5px; opacity:0.65;">${escapeHtml(artistNames(t))}</div>
+      </div>
+    `
+    )
+    .join("");
+  body.querySelectorAll("[data-q-idx]").forEach((el) => {
+    el.onclick = () => {
+      state.currentIndex = Number(el.dataset.qIdx);
+      playCurrentTrack();
+    };
+  });
+}
+
+async function renderHomeView() {
+  state.view = "home";
+  viewRoot.innerHTML = `<div style="padding:20px;"><h2>Loading trending songs...</h2></div>`;
+
+  try {
+    const res = await fetch("/api/search?q=top+bollywood+hindi+hits+2026&type=song");
+    const data = await res.json();
+    const songs = data.songs || data.items || [];
+
+    let html = `<div style="padding: 16px 20px;">`;
+    if (state.recentSongs.length) {
+      html += `<h2 style="margin-bottom:12px;">Recently Played</h2><div id="home-recent-list" style="margin-bottom:24px;">${state.recentSongs
+        .slice(0, 5)
+        .map((s, i) => songRowHtml(s, i))
+        .join("")}</div>`;
+    }
+    html += `<h2 style="margin-bottom:12px;">Trending on KZCORD</h2><div id="home-trending-list">${songs
+      .map((s, i) => songRowHtml(s, i))
+      .join("")}</div></div>`;
+
+    viewRoot.innerHTML = html;
+    if (state.recentSongs.length) {
+      bindSongListEvents(document.getElementById("home-recent-list"), state.recentSongs.slice(0, 5));
+    }
+    bindSongListEvents(document.getElementById("home-trending-list"), songs);
+  } catch (err) {
+    viewRoot.innerHTML = `<div style="padding:24px;"><h2>Could not connect to music server</h2><p style="opacity:0.7; margin-top:8px;">Render server may be waking up. Refresh in 15 seconds or use Search above.</p></div>`;
+  }
+}
+
+async function executeSearch(query) {
+  const q = query.trim();
+  if (!q) return;
+  state.view = "search";
+  suggestionsBox.classList.add("hidden");
+  viewRoot.innerHTML = `<div style="padding:20px;"><h2>Searching "${escapeHtml(q)}"...</h2></div>`;
+
+  try {
+    const res = await fetch(`/api/search?q=${encodeURIComponent(q)}`);
+    const data = await res.json();
+    const songs = data.songs || [];
+    const playlists = data.playlists || [];
+
+    if (!songs.length && !playlists.length) {
+      viewRoot.innerHTML = `<div style="padding:24px;"><h2>No results found for "${escapeHtml(q)}"</h2></div>`;
+      return;
+    }
+
+    let html = `<div style="padding:16px 20px;">
+      <h2 style="margin-bottom:12px;">Songs for "${escapeHtml(q)}"</h2>
+      <div id="search-songs-list">${songs.map((s, i) => songRowHtml(s, i)).join("")}</div>`;
+
+    if (playlists.length) {
+      html += `<h2 style="margin:24px 0 12px;">YouTube Music Playlists</h2>
+        <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(160px, 1fr)); gap:14px;">
+          ${playlists
+            .map(
+              (pl) => `
+            <div class="yt-playlist-card" data-yt-pl="${escapeHtml(pl.id)}" style="background:#141414; padding:10px; border-radius:10px; cursor:pointer;">
+              <img src="${escapeHtml(pl.thumbnail)}" alt="" referrerpolicy="no-referrer" style="width:100%; aspect-ratio:1/1; object-fit:cover; border-radius:8px; margin-bottom:8px;" />
+              <div style="font-weight:600; font-size:13px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(pl.title)}</div>
+              <div style="font-size:11.5px; opacity:0.6;">${escapeHtml(pl.author || "Playlist")}</div>
+            </div>
+          `
+            )
+            .join("")}
+        </div>`;
+    }
+    html += `</div>`;
+    viewRoot.innerHTML = html;
+
+    bindSongListEvents(document.getElementById("search-songs-list"), songs);
+    viewRoot.querySelectorAll("[data-yt-pl]").forEach((card) => {
+      card.onclick = () => loadRemotePlaylist(card.dataset.ytPl);
+    });
+  } catch (err) {
+    viewRoot.innerHTML = `<div style="padding:24px;"><h2>Search failed</h2><p style="opacity:0.7;">${escapeHtml(err.message)}</p></div>`;
+  }
+}
+
+async function loadRemotePlaylist(id) {
+  viewRoot.innerHTML = `<div style="padding:20px;"><h2>Loading playlist...</h2></div>`;
+  try {
+    const res = await fetch(`/api/playlist/${encodeURIComponent(id)}`);
+    const data = await res.json();
+    const tracks = data.tracks || [];
+    viewRoot.innerHTML = `
+      <div style="padding:16px 20px;">
+        <h2 style="margin-bottom:4px;">${escapeHtml(data.title || "Playlist")}</h2>
+        <p style="opacity:0.65; font-size:13px; margin-bottom:16px;">${tracks.length} tracks</p>
+        <div id="remote-pl-tracks">${tracks.map((s, i) => songRowHtml(s, i)).join("")}</div>
+      </div>
+    `;
+    bindSongListEvents(document.getElementById("remote-pl-tracks"), tracks);
+  } catch (err) {
+    viewRoot.innerHTML = `<div style="padding:24px;"><h2>Failed to load playlist</h2></div>`;
+  }
+}
+
+function renderLikedView() {
+  state.view = "liked";
+  viewRoot.innerHTML = `
+    <div style="padding:16px 20px;">
+      <h2 style="margin-bottom:14px;">Liked Songs (${state.likedSongs.length})</h2>
+      <div id="liked-songs-list">
+        ${
+          state.likedSongs.length
+            ? state.likedSongs.map((s, i) => songRowHtml(s, i)).join("")
+            : `<p style="opacity:0.65;">No liked songs yet. Click the ♡ button on any song to save it here.</p>`
+        }
+      </div>
+    </div>
+  `;
+  if (state.likedSongs.length) {
+    bindSongListEvents(document.getElementById("liked-songs-list"), state.likedSongs);
+  }
+}
+
+function renderUserPlaylistView(playlistId) {
+  state.view = "playlist";
+  const pl = state.playlists.find((p) => p.id === playlistId);
+  if (!pl) return renderHomeView();
+
+  viewRoot.innerHTML = `
+    <div style="padding:16px 20px;">
+      <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:14px;">
+        <h2>${escapeHtml(pl.name)} (${pl.tracks.length})</h2>
+        <button type="button" id="delete-pl-btn" class="btn-ghost-sm" style="color:#e11d2e;">Delete Playlist</button>
+      </div>
+      <div id="user-pl-tracks">
+        ${
+          pl.tracks.length
+            ? pl.tracks.map((s, i) => songRowHtml(s, i)).join("")
+            : `<p style="opacity:0.65;">This playlist is empty. Search for songs and click "+" to add them here.</p>`
+        }
+      </div>
+    </div>
+  `;
+
+  document.getElementById("delete-pl-btn").onclick = () => {
+    state.playlists = state.playlists.filter((p) => p.id !== pl.id);
+    saveState();
+    showToast("Playlist deleted");
+    renderHomeView();
+  };
+
+  if (pl.tracks.length) {
+    bindSongListEvents(document.getElementById("user-pl-tracks"), pl.tracks);
+  }
+}
+
+// Search form & suggestions
+document.getElementById("topbar-search-form").onsubmit = (e) => {
+  e.preventDefault();
+  executeSearch(searchInput.value);
+};
+
+let sugTimer = null;
+searchInput.oninput = () => {
+  const q = searchInput.value.trim();
+  searchClearBtn.classList.toggle("hidden", !q);
+  clearTimeout(sugTimer);
+  if (!q) {
+    suggestionsBox.classList.add("hidden");
+    return;
+  }
+  sugTimer = setTimeout(async () => {
+    try {
+      const res = await fetch(`/api/suggest?q=${encodeURIComponent(q)}`);
+      const data = await res.json();
+      if (!data.suggestions?.length) return suggestionsBox.classList.add("hidden");
+      suggestionsBox.innerHTML = data.suggestions
+        .map((s) => `<div class="suggestion-item" style="padding:8px 12px; cursor:pointer;">${escapeHtml(s)}</div>`)
+        .join("");
+      suggestionsBox.classList.remove("hidden");
+      suggestionsBox.querySelectorAll(".suggestion-item").forEach((el) => {
+        el.onclick = () => {
+          searchInput.value = el.textContent;
+          executeSearch(el.textContent);
+        };
+      });
+    } catch {}
+  }, 250);
+};
+
+searchClearBtn.onclick = () => {
+  searchInput.value = "";
+  searchClearBtn.classList.add("hidden");
+  suggestionsBox.classList.add("hidden");
+};
+
+// Navigation & Modal buttons
+document.querySelectorAll("[data-nav]").forEach((btn) => {
+  btn.onclick = () => {
+    const nav = btn.dataset.nav;
+    document.querySelectorAll("[data-nav]").forEach((b) => b.classList.toggle("active", b.dataset.nav === nav));
+    if (nav === "home") renderHomeView();
+    else if (nav === "search") searchInput.focus();
+    else if (nav === "liked") renderLikedView();
+    else if (nav === "library") {
+      if (state.playlists.length) renderUserPlaylistView(state.playlists[0].id);
+      else {
+        const name = prompt("Enter new playlist name:");
+        if (name) createPlaylist(name);
+      }
+    }
+  };
 });
 
-const ytBtn = document.getElementById("fb-yt-google-btn");
-if (ytBtn) {
-  ytBtn.onclick = async () => {
-    try {
-      clearError();
-      await signInWithPopup(auth, googleProvider);
-    } catch (e) {
-      showError(e.message);
-    }
-  };
-}
+document.getElementById("brand-home-btn").onclick = renderHomeView;
 
-const authForm = document.getElementById("fb-auth-form");
-if (authForm) {
-  authForm.onsubmit = async (ev) => {
-    ev.preventDefault();
-    const email = document.getElementById("fb-email-input").value.trim();
-    const pass = document.getElementById("fb-password-input").value;
-    try {
-      clearError();
-      await signInWithEmailAndPassword(auth, email, pass);
-    } catch (e) {
-      showError(e.message);
-    }
-  };
-}
+const modal = document.getElementById("playlist-modal");
+const modalInput = document.getElementById("modal-input");
+document.getElementById("new-playlist-btn").onclick = () => {
+  modalInput.value = "";
+  modal.classList.remove("hidden");
+  modalInput.focus();
+};
+document.getElementById("modal-close-btn").onclick = () => modal.classList.add("hidden");
+document.getElementById("modal-cancel-btn").onclick = () => modal.classList.add("hidden");
+document.getElementById("modal-form").onsubmit = (e) => {
+  e.preventDefault();
+  createPlaylist(modalInput.value);
+  modal.classList.add("hidden");
+};
 
-const signupBtn = document.getElementById("fb-signup-btn");
-if (signupBtn) {
-  signupBtn.onclick = async () => {
-    const email = document.getElementById("fb-email-input").value.trim();
-    const pass = document.getElementById("fb-password-input").value;
-    if (!email || pass.length < 6) {
-      return showError("Valid email aur kam se kam 6 characters ka password dalein.");
-    }
-    try {
-      clearError();
-      await createUserWithEmailAndPassword(auth, email, pass);
-    } catch (e) {
-      showError(e.message);
-    }
-  };
-}
+// Player controls
+const togglePlay = () => {
+  if (!audio.src) return;
+  if (audio.paused) {
+    audio.play().then(() => syncPlayPauseIcons(true)).catch(() => {});
+  } else {
+    audio.pause();
+    syncPlayPauseIcons(false);
+  }
+};
 
-const guestBtn = document.getElementById("fb-guest-btn");
-if (guestBtn) {
-  guestBtn.onclick = () => {
-    sessionStorage.setItem("kzcord_guest_mode", "true");
-    revealAppShell();
-  };
-}
+document.getElementById("player-play-btn").onclick = togglePlay;
+document.getElementById("mobile-mini-play").onclick = togglePlay;
+document.getElementById("mfp-play-btn").onclick = togglePlay;
+
+const playNext = () => {
+  if (!state.queue.length) return;
+  state.currentIndex = (state.currentIndex + 1) % state.queue.length;
+  playCurrentTrack();
+};
+const playPrev = () => {
+  if (!state.queue.length) return;
+  state.currentIndex = (state.currentIndex - 1 + state.queue.length) % state.queue.length;
+  playCurrentTrack();
+};
+
+document.getElementById("player-next-btn").onclick = playNext;
+document.getElementById("mfp-next-btn").onclick = playNext;
+document.getElementById("player-prev-btn").onclick = playPrev;
+document.getElementById("mfp-prev-btn").onclick = playPrev;
+
+audio.onended = () => {
+  if (state.repeat === "one") {
+    audio.currentTime = 0;
+    audio.play();
+  } else {
+    playNext();
+  }
+};
+
+audio.ontimeupdate = () => {
+  const cur = audio.currentTime || 0;
+  const dur = audio.duration || 0;
+  const pct = dur ? (cur / dur) * 100 : 0;
+  document.getElementById("player-current-time").textContent = formatTime(cur);
+  document.getElementById("player-duration").textContent = formatTime(dur);
+  document.getElementById("player-seek").value = String(pct);
+  document.getElementById("mfp-current-time").textContent = formatTime(cur);
+  document.getElementById("mfp-duration").textContent = formatTime(dur);
+  document.getElementById("mfp-seek").value = String(pct);
+  const miniFill = document.getElementById("mobile-mini-progress-fill");
+  if (miniFill) miniFill.style.width = `${pct}%`;
+};
+
+document.getElementById("player-seek").oninput = (e) => {
+  if (audio.duration) audio.currentTime = (Number(e.target.value) / 100) * audio.duration;
+};
+document.getElementById("mfp-seek").oninput = (e) => {
+  if (audio.duration) audio.currentTime = (Number(e.target.value) / 100) * audio.duration;
+};
+
+const volSlider = document.getElementById("player-volume");
+volSlider.oninput = () => {
+  audio.volume = Number(volSlider.value);
+};
+
+["player-like-btn", "mobile-mini-like", "mfp-like-btn"].forEach((id) => {
+  const btn = document.getElementById(id);
+  if (btn) btn.onclick = () => toggleLike(state.queue[state.currentIndex]);
+});
+
+const queuePanel = document.getElementById("queue-panel");
+document.getElementById("player-queue-btn").onclick = () => queuePanel.classList.toggle("open");
+document.getElementById("queue-close-btn").onclick = () => queuePanel.classList.remove("open");
+
+// Boot app
+renderSidebar();
+renderHomeView();

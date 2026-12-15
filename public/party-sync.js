@@ -73,7 +73,6 @@ function updatePartyUI() {
   }
 }
 
-// Broadcast current playback state to Firestore (Host only)
 window.kzBroadcastPartyState = async function (payload) {
   if (!currentRoomCode || !isHost) return;
   try {
@@ -156,7 +155,6 @@ function leaveParty() {
   updatePartyUI();
 }
 
-// Modal & Button Events
 document.getElementById("party-open-btn")?.addEventListener("click", () => {
   updatePartyUI();
   modal?.classList.remove("hidden");
@@ -187,7 +185,6 @@ document.getElementById("party-copy-link-btn")?.addEventListener("click", async 
 
 document.getElementById("party-leave-btn")?.addEventListener("click", leaveParty);
 
-// Auto-join if opened via ?party=KZ-XXXX link on Mobile/PC
 const urlPartyCode = new URLSearchParams(window.location.search).get("party");
 if (urlPartyCode) {
   joinParty(urlPartyCode);

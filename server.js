@@ -49,7 +49,7 @@ app.use((req, res, next) => {
   next();
 });
 
-// Monotonic server clock (matches BitChord clock.go behavior)
+// Monotonic server clock
 const wallStart = Date.now();
 const hrStart = process.hrtime.bigint();
 function serverNowMs() {
@@ -283,7 +283,6 @@ app.post('/api/parties/:code/join', (req, res) => {
   const now = serverNowMs();
   party.lastActiveMs = now;
 
-  // Reclaim existing slot if same deviceId rejoins
   let existingMember = null;
   for (const m of party.members.values()) {
     if (m.deviceId === deviceId) {
@@ -689,6 +688,36 @@ app.get('/api/suggest', async (req, res) => {
   }
 });
 
+app.get('/api/album/:id', async (req, res) => {
+  const id = (req.params.id || '').trim();
+  if (!/^[a-zA-Z0-9_-]{2,120}$/.test(id)) return res.status(400).json({ error: 'Invalid album ID' });
+
+  try {
+    const yt = await getInnertube();
+    const album = await yt.music.getAlbum(id);
+    const header = album?.header;
+    const title = getText(header?.title) || 'Album';
+    const thumbnail = pickLargestThumbnail(header) || pickLargestThumbnail(album?.background);
+    const subtitle = getText(header?.subtitle);
+    const strapline = getText(header?.strapline_text_one);
+
+    const albumMeta = { id, name: title };
+    const tracks = (album?.contents || [])
+      .map((item) => normalizeSong(item, albumMeta, thumbnail))
+      .filter(Boolean);
+
+    return res.json({
+      id,
+      title,
+      artist: strapline || subtitle || '',
+      thumbnail: thumbnail || tracks[0]?.thumbnail || '',
+      tracks
+    });
+  } catch {
+    return res.status(502).json({ error: 'Failed to load album details.' });
+  }
+});
+
 app.get('/api/playlist/:id', async (req, res) => {
   const id = (req.params.id || '').trim();
   if (!/^[a-zA-Z0-9_-]{2,120}$/.test(id)) return res.status(400).json({ error: 'Invalid playlist ID' });
@@ -916,7 +945,6 @@ wss.on('connection', (ws, request, party) => {
     const now = serverNowMs();
     party.lastActiveMs = now;
 
-    // 1. Auth frame (BitChord WebSocket auth)
     if (msg.type === 'auth') {
       const token = String(msg.token || '').trim();
       const session = tokenToSession.get(token);
@@ -935,7 +963,6 @@ wss.on('connection', (ws, request, party) => {
       return;
     }
 
-    // 2. Clock offset ping/pong (NTP style)
     if (msg.type === 'ping') {
       ws.send(
         JSON.stringify({
@@ -949,7 +976,6 @@ wss.on('connection', (ws, request, party) => {
 
     if (!authedMember) return;
 
-    // 3. Queue sync request
     if (msg.type === 'syncQueue') {
       ws.send(
         JSON.stringify({
@@ -963,12 +989,10 @@ wss.on('connection', (ws, request, party) => {
       return;
     }
 
-    // Check host-only permission if enabled
     if (party.hostOnlyControl && authedMember.id !== party.hostMemberId) {
       return;
     }
 
-    // 4. Playback & Queue Control Mutations
     const action = msg.action || msg.type;
     if (action === 'play') {
       const pos = typeof msg.positionMs === 'number' ? msg.positionMs : computePositionAt(party.playback, now);

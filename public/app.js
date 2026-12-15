@@ -921,6 +921,50 @@ const queuePanel = document.getElementById("queue-panel");
 document.getElementById("player-queue-btn").onclick = () => queuePanel.classList.toggle("open");
 document.getElementById("queue-close-btn").onclick = () => queuePanel.classList.remove("open");
 
+// --- Listen Party Playback Bridge ---
+window.__kzGetCurrentTrack = () => state.queue[state.currentIndex] || null;
+
+window.__kzApplyPartySync = async (partyData) => {
+  const incoming = partyData.track;
+  const current = state.queue[state.currentIndex];
+
+  if (!current || current.id !== incoming.id) {
+    state.queue = [incoming];
+    state.currentIndex = 0;
+    await playCurrentTrack();
+  }
+
+  if (partyData.isPlaying) {
+    if (state.engine === "yt" && ytPlayer?.playVideo) ytPlayer.playVideo();
+    else if (audio.paused) audio.play().catch(() => {});
+    syncPlayPauseIcons(true);
+  } else {
+    if (state.engine === "yt" && ytPlayer?.pauseVideo) ytPlayer.pauseVideo();
+    else audio.pause();
+    syncPlayPauseIcons(false);
+  }
+
+  if (typeof partyData.positionSec === "number") {
+    const curPos = state.engine === "yt" ? (ytPlayer?.getCurrentTime?.() || 0) : audio.currentTime;
+    if (Math.abs(curPos - partyData.positionSec) > 3) {
+      if (state.engine === "yt" && ytPlayer?.seekTo) ytPlayer.seekTo(partyData.positionSec, true);
+      else audio.currentTime = partyData.positionSec;
+    }
+  }
+};
+
+setInterval(() => {
+  const track = state.queue[state.currentIndex];
+  if (!track || typeof window.kzBroadcastPartyState !== "function") return;
+  const isPlaying = state.engine === "yt"
+    ? ytPlayer?.getPlayerState?.() === window.YT?.PlayerState?.PLAYING
+    : !audio.paused;
+  const positionSec = state.engine === "yt"
+    ? (ytPlayer?.getCurrentTime?.() || 0)
+    : (audio.currentTime || 0);
+  window.kzBroadcastPartyState({ track, isPlaying, positionSec });
+}, 4000);
+
 fetchWithServerMonitor(`${API_BASE}/api/health`).catch(() => {});
 
 ensureYtPlayer();

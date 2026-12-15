@@ -49,7 +49,6 @@ app.use((req, res, next) => {
   next();
 });
 
-// Monotonic server clock
 const wallStart = Date.now();
 const hrStart = process.hrtime.bigint();
 function serverNowMs() {
@@ -97,20 +96,28 @@ function computePositionAt(playback, atMs) {
   return Math.max(0, Math.floor(basePos + (atMs - anchor)));
 }
 
-function serializePartySnapshot(party) {
-  const members = Array.from(party.members.values()).map((m) => ({
+function serializeMember(m, hostMemberId) {
+  return {
     id: m.id,
+    userId: m.userId,
     deviceId: m.deviceId,
-    name: m.name,
-    photoUrl: m.photoUrl || '',
-    isHost: m.id === party.hostMemberId,
+    displayName: m.displayName,
+    name: m.displayName,
+    avatarUrl: m.avatarUrl || '',
+    photoUrl: m.avatarUrl || '',
+    isHost: m.id === hostMemberId,
     connected: m.sockets.size > 0
-  }));
+  };
+}
+
+function serializePartySnapshot(party) {
+  const members = Array.from(party.members.values()).map((m) => serializeMember(m, party.hostMemberId));
 
   return {
     code: party.code,
     hostId: party.hostMemberId,
     hostOnlyControl: Boolean(party.hostOnlyControl),
+    maxMembers: JAM_MAX_MEMBERS,
     members,
     playback: {
       seq: party.playback.seq,
@@ -167,11 +174,11 @@ function broadcastMembers(party) {
     type: 'members',
     serverMs: snap.serverMs,
     hostId: party.hostMemberId,
+    maxMembers: JAM_MAX_MEMBERS,
     members: snap.members
   });
 }
 
-// 5-second state heartbeat & empty room sweep
 setInterval(() => {
   const now = serverNowMs();
   for (const [code, party] of parties.entries()) {
@@ -198,10 +205,11 @@ function extractBearerToken(req) {
 }
 
 function parseMemberIdentity(body) {
-  const deviceId = String(body?.deviceId || body?.device_id || '').trim();
-  const name = String(body?.name || body?.displayName || 'Listener').trim() || 'Listener';
-  const photoUrl = String(body?.photoUrl || body?.photo_url || '').trim();
-  return { deviceId, name, photoUrl };
+  const deviceId = String(body?.deviceId || body?.device_id || '').trim() || `dev_${crypto.randomBytes(6).toString('hex')}`;
+  const userId = String(body?.userId || body?.user_id || deviceId).trim();
+  const displayName = String(body?.displayName || body?.name || 'Listener').trim() || 'Listener';
+  const avatarUrl = String(body?.avatarUrl || body?.photoUrl || body?.photo_url || '').trim();
+  return { userId, deviceId, displayName, avatarUrl };
 }
 
 // BitChord Health & Clock Sync Endpoints
@@ -213,12 +221,9 @@ app.get('/api/time', (req, res) => {
   res.json({ serverMs: serverNowMs() });
 });
 
-// Create Party (Host)
+// Create Party (Host) — Matches BitChord { code, token, you, party }
 app.post('/api/parties', (req, res) => {
-  const { deviceId, name, photoUrl } = parseMemberIdentity(req.body);
-  if (!deviceId) {
-    return res.status(422).json({ error: 'deviceId is required' });
-  }
+  const { userId, deviceId, displayName, avatarUrl } = parseMemberIdentity(req.body);
 
   const code = generateSixCharCode();
   const token = mintMemberToken();
@@ -230,9 +235,10 @@ app.post('/api/parties', (req, res) => {
 
   const member = {
     id: memberId,
+    userId,
     deviceId,
-    name,
-    photoUrl,
+    displayName,
+    avatarUrl,
     token,
     sockets: new Set()
   };
@@ -258,16 +264,19 @@ app.post('/api/parties', (req, res) => {
   parties.set(code, party);
   tokenToSession.set(token, { code, memberId });
 
+  const youObj = serializeMember(member, party.hostMemberId);
+
   return res.status(201).json({
     code,
     token,
     memberId,
+    you: youObj,
     serverMs: now,
     party: serializePartySnapshot(party)
   });
 });
 
-// Join Existing Party
+// Join Existing Party — Matches BitChord { code, token, you, party }
 app.post('/api/parties/:code/join', (req, res) => {
   const code = normalizePartyCode(req.params.code);
   const party = parties.get(code);
@@ -275,11 +284,7 @@ app.post('/api/parties/:code/join', (req, res) => {
     return res.status(404).json({ error: 'Party not found' });
   }
 
-  const { deviceId, name, photoUrl } = parseMemberIdentity(req.body);
-  if (!deviceId) {
-    return res.status(422).json({ error: 'deviceId is required' });
-  }
-
+  const { userId, deviceId, displayName, avatarUrl } = parseMemberIdentity(req.body);
   const now = serverNowMs();
   party.lastActiveMs = now;
 
@@ -295,14 +300,16 @@ app.post('/api/parties/:code/join', (req, res) => {
     tokenToSession.delete(existingMember.token);
     const newToken = mintMemberToken();
     existingMember.token = newToken;
-    existingMember.name = name || existingMember.name;
-    existingMember.photoUrl = photoUrl || existingMember.photoUrl;
+    existingMember.userId = userId || existingMember.userId;
+    existingMember.displayName = displayName || existingMember.displayName;
+    existingMember.avatarUrl = avatarUrl || existingMember.avatarUrl;
     tokenToSession.set(newToken, { code, memberId: existingMember.id });
 
     return res.json({
       code,
       token: newToken,
       memberId: existingMember.id,
+      you: serializeMember(existingMember, party.hostMemberId),
       serverMs: now,
       party: serializePartySnapshot(party)
     });
@@ -316,9 +323,10 @@ app.post('/api/parties/:code/join', (req, res) => {
   const memberId = crypto.randomUUID();
   const member = {
     id: memberId,
+    userId,
     deviceId,
-    name,
-    photoUrl,
+    displayName,
+    avatarUrl,
     token,
     sockets: new Set()
   };
@@ -331,6 +339,7 @@ app.post('/api/parties/:code/join', (req, res) => {
     code,
     token,
     memberId,
+    you: serializeMember(member, party.hostMemberId),
     serverMs: now,
     party: serializePartySnapshot(party)
   });
@@ -348,8 +357,11 @@ app.get('/api/parties/:code', (req, res) => {
     return res.status(401).json({ error: 'Invalid or missing party token' });
   }
 
+  const member = party.members.get(session.memberId);
+
   return res.json({
     serverMs: serverNowMs(),
+    you: member ? serializeMember(member, party.hostMemberId) : null,
     party: serializePartySnapshot(party)
   });
 });
@@ -369,7 +381,10 @@ app.post('/api/parties/:code/leave', (req, res) => {
   const member = party.members.get(session.memberId);
   if (member) {
     for (const ws of member.sockets) {
-      try { ws.close(1000, 'Left party'); } catch {}
+      try {
+        ws.send(JSON.stringify({ type: 'bye', reason: 'left' }));
+        ws.close(1000, 'Left party');
+      } catch {}
     }
     party.members.delete(session.memberId);
   }
@@ -928,7 +943,14 @@ wss.on('connection', (ws, request, party) => {
       if (authedMember) {
         authedMember.sockets.add(ws);
         party.lastActiveMs = serverNowMs();
-        ws.send(JSON.stringify({ type: 'welcome', serverMs: serverNowMs(), party: serializePartySnapshot(party) }));
+        ws.send(
+          JSON.stringify({
+            type: 'welcome',
+            you: serializeMember(authedMember, party.hostMemberId),
+            serverMs: serverNowMs(),
+            party: serializePartySnapshot(party)
+          })
+        );
         broadcastMembers(party);
       }
     }
@@ -949,6 +971,7 @@ wss.on('connection', (ws, request, party) => {
       const token = String(msg.token || '').trim();
       const session = tokenToSession.get(token);
       if (!session || session.code !== party.code) {
+        ws.send(JSON.stringify({ type: 'error', message: 'Unauthorized' }));
         ws.close(4001, 'Unauthorized');
         return;
       }
@@ -958,7 +981,14 @@ wss.on('connection', (ws, request, party) => {
         return;
       }
       authedMember.sockets.add(ws);
-      ws.send(JSON.stringify({ type: 'welcome', serverMs: now, party: serializePartySnapshot(party) }));
+      ws.send(
+        JSON.stringify({
+          type: 'welcome',
+          you: serializeMember(authedMember, party.hostMemberId),
+          serverMs: now,
+          party: serializePartySnapshot(party)
+        })
+      );
       broadcastMembers(party);
       return;
     }

@@ -1,339 +1,351 @@
-const API_BASE = window.KZCORD_API_BASE || "https://music-website-3qz9.onrender.com";
-const WS_BASE = API_BASE.replace(/^http/i, "ws");
+(() => {
+  const PARTY_API_BASE = window.KZCORD_API_BASE || "https://music-website-3qz9.onrender.com";
+  const PARTY_WS_BASE = PARTY_API_BASE.replace(/^http/i, "ws");
 
-const DEVICE_ID_KEY = "kzcord_party_device_id_v1";
-let deviceId = localStorage.getItem(DEVICE_ID_KEY);
-if (!deviceId) {
-  deviceId = "kz_web_" + Math.random().toString(36).slice(2, 12);
-  localStorage.setItem(DEVICE_ID_KEY, deviceId);
-}
-
-let currentCode = null;
-let memberToken = null;
-let myMemberId = null;
-let hostMemberId = null;
-let ws = null;
-let clockOffsetMs = 0;
-let lastAppliedPlaybackSeq = 0;
-let lastAppliedQueueSeq = 0;
-let cachedQueue = [];
-let pingTimer = null;
-
-const modal = document.getElementById("party-modal");
-const setupView = document.getElementById("party-setup-view");
-const activeView = document.getElementById("party-active-view");
-const statusDot = document.getElementById("party-status-dot");
-const btnLabel = document.getElementById("party-btn-label");
-
-function normalizeCode(raw) {
-  return String(raw || "")
-    .trim()
-    .toUpperCase()
-    .replace(/^KZ-?/, "")
-    .replace(/\s+/g, "")
-    .replace(/[^A-Z0-9]/g, "");
-}
-
-function getUserDisplayName() {
-  const menuName = document.getElementById("fb-menu-name")?.textContent?.trim();
-  return menuName && menuName !== "User" ? `${menuName} (Web)` : "KZCORD Web";
-}
-
-function updatePartyUI() {
-  if (currentCode) {
-    if (statusDot) statusDot.style.background = "#22c55e";
-    if (btnLabel) btnLabel.textContent = currentCode;
-    if (setupView) {
-      setupView.style.display = "none";
-      setupView.classList.add("hidden");
-    }
-    if (activeView) {
-      activeView.classList.remove("hidden");
-      activeView.style.display = "flex";
-    }
-    const codeDisplay = document.getElementById("party-room-code-display");
-    const roleBadge = document.getElementById("party-role-badge");
-    if (codeDisplay) codeDisplay.textContent = currentCode;
-    if (roleBadge) {
-      const isHost = myMemberId && myMemberId === hostMemberId;
-      roleBadge.textContent = isHost
-        ? "Party Active · Host"
-        : "Party Active · Live Synced";
-    }
-  } else {
-    if (statusDot) statusDot.style.background = "#71717a";
-    if (btnLabel) btnLabel.textContent = "Party";
-    if (activeView) {
-      activeView.style.display = "none";
-      activeView.classList.add("hidden");
-    }
-    if (setupView) {
-      setupView.classList.remove("hidden");
-      setupView.style.display = "flex";
-    }
-  }
-}
-
-function estimateServerNow() {
-  return Date.now() + clockOffsetMs;
-}
-
-function computeExpectedPositionSec(pb) {
-  if (!pb) return 0;
-  const baseMs = Number(pb.positionMs) || 0;
-  if (!pb.isPlaying) return Math.max(0, baseMs / 1000);
-  const nowServer = estimateServerNow();
-  const anchor = Number(pb.anchorServerMs) || nowServer;
-  if (nowServer <= anchor) return Math.max(0, baseMs / 1000);
-  return Math.max(0, (baseMs + (nowServer - anchor)) / 1000);
-}
-
-function connectWebSocket(code, token) {
-  if (ws) {
-    try { ws.close(); } catch {}
-    ws = null;
+  const DEVICE_ID_KEY = "kzcord_party_device_id_v1";
+  let deviceId = localStorage.getItem(DEVICE_ID_KEY);
+  if (!deviceId) {
+    deviceId = "kz_web_" + Math.random().toString(36).slice(2, 12);
+    localStorage.setItem(DEVICE_ID_KEY, deviceId);
   }
 
-  ws = new WebSocket(`${WS_BASE}/ws/parties/${encodeURIComponent(code)}`, ["bitchord.v1"]);
+  let currentCode = null;
+  let memberToken = null;
+  let myMemberId = null;
+  let hostMemberId = null;
+  let ws = null;
+  let clockOffsetMs = 0;
+  let lastAppliedPlaybackSeq = 0;
+  let lastAppliedQueueSeq = 0;
+  let cachedQueue = [];
+  let pingTimer = null;
 
-  ws.onopen = () => {
-    ws.send(JSON.stringify({ type: "auth", token }));
-    ws.send(JSON.stringify({ type: "ping", clientMs: Date.now() }));
-    clearInterval(pingTimer);
-    pingTimer = setInterval(() => {
-      if (ws && ws.readyState === 1) {
-        ws.send(JSON.stringify({ type: "ping", clientMs: Date.now() }));
+  const modal = document.getElementById("party-modal");
+  const setupView = document.getElementById("party-setup-view");
+  const activeView = document.getElementById("party-active-view");
+  const statusDot = document.getElementById("party-status-dot");
+  const btnLabel = document.getElementById("party-btn-label");
+
+  function normalizeCode(raw) {
+    return String(raw || "")
+      .trim()
+      .toUpperCase()
+      .replace(/^KZ-?/, "")
+      .replace(/\s+/g, "")
+      .replace(/[^A-Z0-9]/g, "");
+  }
+
+  function getUserDisplayName() {
+    const menuName = document.getElementById("fb-menu-name")?.textContent?.trim();
+    return menuName && menuName !== "User" ? `${menuName} (Web)` : "KZCORD Web";
+  }
+
+  function updatePartyUI() {
+    if (currentCode) {
+      if (statusDot) statusDot.style.background = "#22c55e";
+      if (btnLabel) btnLabel.textContent = currentCode;
+      if (setupView) {
+        setupView.style.display = "none";
+        setupView.classList.add("hidden");
       }
-    }, 8000);
+      if (activeView) {
+        activeView.classList.remove("hidden");
+        activeView.style.display = "flex";
+      }
+      const codeDisplay = document.getElementById("party-room-code-display");
+      const roleBadge = document.getElementById("party-role-badge");
+      if (codeDisplay) codeDisplay.textContent = currentCode;
+      if (roleBadge) {
+        const isHost = myMemberId && myMemberId === hostMemberId;
+        roleBadge.textContent = isHost
+          ? "Party Active · Host"
+          : "Party Active · Live Synced";
+      }
+    } else {
+      if (statusDot) statusDot.style.background = "#71717a";
+      if (btnLabel) btnLabel.textContent = "Party";
+      if (activeView) {
+        activeView.style.display = "none";
+        activeView.classList.add("hidden");
+      }
+      if (setupView) {
+        setupView.classList.remove("hidden");
+        setupView.style.display = "flex";
+      }
+    }
+  }
+
+  function estimateServerNow() {
+    return Date.now() + clockOffsetMs;
+  }
+
+  function computeExpectedPositionSec(pb) {
+    if (!pb) return 0;
+    const baseMs = Number(pb.positionMs) || 0;
+    if (!pb.isPlaying) return Math.max(0, baseMs / 1000);
+    const nowServer = estimateServerNow();
+    const anchor = Number(pb.anchorServerMs) || nowServer;
+    if (nowServer <= anchor) return Math.max(0, baseMs / 1000);
+    return Math.max(0, (baseMs + (nowServer - anchor)) / 1000);
+  }
+
+  function applyIncomingPlayback(pb, forceApply = false) {
+    if (!pb) return;
+    if (!forceApply && (pb.seq || 0) <= lastAppliedPlaybackSeq) return;
+    lastAppliedPlaybackSeq = pb.seq || 0;
+
+    const rawTrack = pb.track || cachedQueue[pb.queueIndex || 0];
+    if (!rawTrack) return;
+
+    const videoId = rawTrack.id || rawTrack.videoId;
+    if (!videoId) return;
+
+    const normalizedTrack = {
+      id: videoId,
+      title: rawTrack.title || "Track",
+      artists: Array.isArray(rawTrack.artists)
+        ? rawTrack.artists
+        : [{ name: rawTrack.artist || "Unknown artist", id: "" }],
+      album: rawTrack.album || null,
+      thumbnail: rawTrack.thumbnail || rawTrack.thumbnailUrl || "",
+      durationSeconds: rawTrack.durationSeconds || Math.floor((rawTrack.durationMs || 0) / 1000)
+    };
+
+    const positionSec = computeExpectedPositionSec(pb);
+    if (typeof window.__kzApplyPartySync === "function") {
+      window.__kzApplyPartySync({
+        track: normalizedTrack,
+        isPlaying: Boolean(pb.isPlaying),
+        positionSec
+      });
+    }
+  }
+
+  function connectWebSocket(code, token) {
+    if (ws) {
+      try { ws.close(); } catch {}
+      ws = null;
+    }
+
+    ws = new WebSocket(`${PARTY_WS_BASE}/ws/parties/${encodeURIComponent(code)}`, ["bitchord.v1"]);
+
+    ws.onopen = () => {
+      ws.send(JSON.stringify({ type: "auth", token }));
+      ws.send(JSON.stringify({ type: "ping", clientMs: Date.now() }));
+      clearInterval(pingTimer);
+      pingTimer = setInterval(() => {
+        if (ws && ws.readyState === 1) {
+          ws.send(JSON.stringify({ type: "ping", clientMs: Date.now() }));
+        }
+      }, 8000);
+    };
+
+    ws.onmessage = (ev) => {
+      let msg;
+      try {
+        msg = JSON.parse(ev.data);
+      } catch {
+        return;
+      }
+
+      if (msg.type === "pong" && typeof msg.clientMs === "number" && typeof msg.serverMs === "number") {
+        const rtt = Date.now() - msg.clientMs;
+        clockOffsetMs = msg.serverMs - (msg.clientMs + rtt / 2);
+        return;
+      }
+
+      if (msg.type === "welcome" && msg.party) {
+        hostMemberId = msg.party.hostId;
+        if (Array.isArray(msg.party.queue)) {
+          cachedQueue = msg.party.queue;
+          lastAppliedQueueSeq = msg.party.queueSeq || 0;
+        }
+        if (msg.party.playback) {
+          applyIncomingPlayback(msg.party.playback, true);
+        }
+        updatePartyUI();
+        return;
+      }
+
+      if (msg.type === "members") {
+        hostMemberId = msg.hostId || hostMemberId;
+        updatePartyUI();
+        return;
+      }
+
+      if (msg.type === "queue") {
+        if ((msg.queueSeq || 0) >= lastAppliedQueueSeq) {
+          lastAppliedQueueSeq = msg.queueSeq || 0;
+          cachedQueue = Array.isArray(msg.queue) ? msg.queue : [];
+        }
+        return;
+      }
+
+      if (msg.type === "state" && msg.playback) {
+        if (msg.hostId) hostMemberId = msg.hostId;
+        if ((msg.playback.queueSeq || 0) > lastAppliedQueueSeq && ws?.readyState === 1) {
+          ws.send(JSON.stringify({ type: "syncQueue" }));
+        }
+        applyIncomingPlayback(msg.playback, false);
+      }
+    };
+
+    ws.onclose = () => {
+      clearInterval(pingTimer);
+    };
+  }
+
+  window.kzSendPartyControl = function (payload) {
+    if (!ws || ws.readyState !== 1 || !currentCode) return;
+    ws.send(JSON.stringify(payload));
   };
 
-  ws.onmessage = (ev) => {
-    let msg;
+  async function createParty() {
+    if (typeof window.__kzUnlockMobileAudio === "function") {
+      window.__kzUnlockMobileAudio();
+    }
+    const createBtn = document.getElementById("party-create-btn");
+    if (createBtn) {
+      createBtn.disabled = true;
+      createBtn.textContent = "Creating Party...";
+    }
+
     try {
-      msg = JSON.parse(ev.data);
-    } catch {
-      return;
-    }
+      const initialTrack = window.__kzGetCurrentTrack ? window.__kzGetCurrentTrack() : null;
+      const queue = initialTrack
+        ? [
+            {
+              ...initialTrack,
+              videoId: initialTrack.id,
+              artist: initialTrack.artists?.map((a) => a.name).join(", ") || "Unknown artist",
+              thumbnailUrl: initialTrack.thumbnail || "",
+              durationMs: (initialTrack.durationSeconds || 0) * 1000
+            }
+          ]
+        : [];
 
-    if (msg.type === "pong" && typeof msg.clientMs === "number" && typeof msg.serverMs === "number") {
-      const rtt = Date.now() - msg.clientMs;
-      clockOffsetMs = msg.serverMs - (msg.clientMs + rtt / 2);
-      return;
-    }
+      const res = await fetch(`${PARTY_API_BASE}/api/parties`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          deviceId,
+          name: getUserDisplayName(),
+          queue,
+          queueIndex: 0
+        })
+      });
 
-    if (msg.type === "welcome" && msg.party) {
-      hostMemberId = msg.party.hostId;
-      if (Array.isArray(msg.party.queue)) {
-        cachedQueue = msg.party.queue;
-        lastAppliedQueueSeq = msg.party.queueSeq || 0;
-      }
-      if (msg.party.playback) {
-        applyIncomingPlayback(msg.party.playback, true);
-      }
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to create party");
+
+      currentCode = data.code;
+      memberToken = data.token;
+      myMemberId = data.memberId || data.you?.id;
+      hostMemberId = data.party?.hostId || myMemberId;
+      lastAppliedPlaybackSeq = 0;
+
+      connectWebSocket(currentCode, memberToken);
       updatePartyUI();
-      return;
+    } catch (err) {
+      alert(`Party create error: ${err.message}`);
+    } finally {
+      if (createBtn) {
+        createBtn.disabled = false;
+        createBtn.textContent = "+ Create New Party";
+      }
+    }
+  }
+
+  async function joinParty(rawCode) {
+    if (typeof window.__kzUnlockMobileAudio === "function") {
+      window.__kzUnlockMobileAudio();
     }
 
-    if (msg.type === "members") {
-      hostMemberId = msg.hostId || hostMemberId;
+    const code = normalizeCode(rawCode);
+    if (!code) return;
+
+    try {
+      const res = await fetch(`${PARTY_API_BASE}/api/parties/${encodeURIComponent(code)}/join`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          deviceId,
+          name: getUserDisplayName()
+        })
+      });
+
+      const data = await res.json();
+      if (!res.ok) {
+        alert(`Room "${code}" nahi mila (${data.error || "Invalid code"}).`);
+        return;
+      }
+
+      currentCode = data.code;
+      memberToken = data.token;
+      myMemberId = data.memberId || data.you?.id;
+      hostMemberId = data.party?.hostId || "";
+      lastAppliedPlaybackSeq = 0;
+
+      connectWebSocket(currentCode, memberToken);
       updatePartyUI();
-      return;
+      modal?.classList.add("hidden");
+    } catch (err) {
+      alert(`Party join error: ${err.message}`);
     }
+  }
 
-    if (msg.type === "queue") {
-      if ((msg.queueSeq || 0) >= lastAppliedQueueSeq) {
-        lastAppliedQueueSeq = msg.queueSeq || 0;
-        cachedQueue = Array.isArray(msg.queue) ? msg.queue : [];
-      }
-      return;
+  async function leaveParty() {
+    if (currentCode && memberToken) {
+      fetch(`${PARTY_API_BASE}/api/parties/${encodeURIComponent(currentCode)}/leave`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${memberToken}` }
+      }).catch(() => {});
     }
-
-    if (msg.type === "state" && msg.playback) {
-      if (msg.hostId) hostMemberId = msg.hostId;
-      if ((msg.playback.queueSeq || 0) > lastAppliedQueueSeq && ws?.readyState === 1) {
-        ws.send(JSON.stringify({ type: "syncQueue" }));
-      }
-      applyIncomingPlayback(msg.playback, false);
+    if (ws) {
+      try { ws.close(); } catch {}
+      ws = null;
     }
-  };
-
-  ws.onclose = () => {
     clearInterval(pingTimer);
-  };
-}
-
-function applyIncomingPlayback(pb, forceApply = false) {
-  if (!pb) return;
-  if (!forceApply && (pb.seq || 0) <= lastAppliedPlaybackSeq) return;
-  lastAppliedPlaybackSeq = pb.seq || 0;
-
-  const rawTrack = pb.track || cachedQueue[pb.queueIndex || 0];
-  if (!rawTrack) return;
-
-  const videoId = rawTrack.id || rawTrack.videoId;
-  if (!videoId) return;
-
-  const normalizedTrack = {
-    id: videoId,
-    title: rawTrack.title || "Track",
-    artists: Array.isArray(rawTrack.artists)
-      ? rawTrack.artists
-      : [{ name: rawTrack.artist || "Unknown artist", id: "" }],
-    album: rawTrack.album || null,
-    thumbnail: rawTrack.thumbnail || rawTrack.thumbnailUrl || "",
-    durationSeconds: rawTrack.durationSeconds || Math.floor((rawTrack.durationMs || 0) / 1000)
-  };
-
-  const positionSec = computeExpectedPositionSec(pb);
-  if (typeof window.__kzApplyPartySync === "function") {
-    window.__kzApplyPartySync({
-      track: normalizedTrack,
-      isPlaying: Boolean(pb.isPlaying),
-      positionSec
-    });
-  }
-}
-
-window.kzSendPartyControl = function (payload) {
-  if (!ws || ws.readyState !== 1 || !currentCode) return;
-  ws.send(JSON.stringify(payload));
-};
-
-async function createParty() {
-  if (typeof window.__kzUnlockMobileAudio === "function") {
-    window.__kzUnlockMobileAudio();
-  }
-  try {
-    const initialTrack = window.__kzGetCurrentTrack ? window.__kzGetCurrentTrack() : null;
-    const queue = initialTrack
-      ? [
-          {
-            ...initialTrack,
-            videoId: initialTrack.id,
-            artist: initialTrack.artists?.map((a) => a.name).join(", ") || "Unknown artist",
-            thumbnailUrl: initialTrack.thumbnail || "",
-            durationMs: (initialTrack.durationSeconds || 0) * 1000
-          }
-        ]
-      : [];
-
-    const res = await fetch(`${API_BASE}/api/parties`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        deviceId,
-        name: getUserDisplayName(),
-        queue,
-        queueIndex: 0
-      })
-    });
-
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || "Failed to create party");
-
-    currentCode = data.code;
-    memberToken = data.token;
-    myMemberId = data.memberId;
-    hostMemberId = data.party?.hostId || myMemberId;
+    currentCode = null;
+    memberToken = null;
+    myMemberId = null;
+    hostMemberId = null;
     lastAppliedPlaybackSeq = 0;
-
-    connectWebSocket(currentCode, memberToken);
     updatePartyUI();
-  } catch (err) {
-    alert(`Party create error: ${err.message}`);
-  }
-}
-
-async function joinParty(rawCode) {
-  // Unlock mobile Chrome audio immediately on user's Join tap
-  if (typeof window.__kzUnlockMobileAudio === "function") {
-    window.__kzUnlockMobileAudio();
   }
 
-  const code = normalizeCode(rawCode);
-  if (!code) return;
-
-  try {
-    const res = await fetch(`${API_BASE}/api/parties/${encodeURIComponent(code)}/join`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        deviceId,
-        name: getUserDisplayName()
-      })
-    });
-
-    const data = await res.json();
-    if (!res.ok) {
-      alert(`Room "${code}" nahi mila (${data.error || "Invalid code"}).`);
-      return;
-    }
-
-    currentCode = data.code;
-    memberToken = data.token;
-    myMemberId = data.memberId;
-    hostMemberId = data.party?.hostId || "";
-    lastAppliedPlaybackSeq = 0;
-
-    connectWebSocket(currentCode, memberToken);
+  document.getElementById("party-open-btn")?.addEventListener("click", () => {
     updatePartyUI();
+    modal?.classList.remove("hidden");
+  });
+
+  document.getElementById("party-close-btn")?.addEventListener("click", () => {
     modal?.classList.add("hidden");
-  } catch (err) {
-    alert(`Party join error: ${err.message}`);
+  });
+
+  document.getElementById("party-create-btn")?.addEventListener("click", createParty);
+
+  document.getElementById("party-join-form")?.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const val = document.getElementById("party-code-input")?.value || "";
+    joinParty(val);
+  });
+
+  document.getElementById("party-copy-link-btn")?.addEventListener("click", async () => {
+    if (!currentCode) return;
+    const url = `${window.location.origin}/?party=${encodeURIComponent(currentCode)}`;
+    await navigator.clipboard.writeText(url);
+    const btn = document.getElementById("party-copy-link-btn");
+    if (btn) btn.textContent = `Copied Code: ${currentCode}`;
+    setTimeout(() => {
+      if (btn) btn.textContent = "Copy Invite Link (For Mobile / Friends)";
+    }, 2000);
+  });
+
+  document.getElementById("party-leave-btn")?.addEventListener("click", leaveParty);
+
+  const urlPartyCode = new URLSearchParams(window.location.search).get("party");
+  if (urlPartyCode) {
+    joinParty(urlPartyCode);
   }
-}
-
-async function leaveParty() {
-  if (currentCode && memberToken) {
-    fetch(`${API_BASE}/api/parties/${encodeURIComponent(currentCode)}/leave`, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${memberToken}` }
-    }).catch(() => {});
-  }
-  if (ws) {
-    try { ws.close(); } catch {}
-    ws = null;
-  }
-  clearInterval(pingTimer);
-  currentCode = null;
-  memberToken = null;
-  myMemberId = null;
-  hostMemberId = null;
-  lastAppliedPlaybackSeq = 0;
-  updatePartyUI();
-}
-
-document.getElementById("party-open-btn")?.addEventListener("click", () => {
-  updatePartyUI();
-  modal?.classList.remove("hidden");
-});
-
-document.getElementById("party-close-btn")?.addEventListener("click", () => {
-  modal?.classList.add("hidden");
-});
-
-document.getElementById("party-create-btn")?.addEventListener("click", createParty);
-
-document.getElementById("party-join-form")?.addEventListener("submit", (e) => {
-  e.preventDefault();
-  const val = document.getElementById("party-code-input")?.value || "";
-  joinParty(val);
-});
-
-document.getElementById("party-copy-link-btn")?.addEventListener("click", async () => {
-  if (!currentCode) return;
-  const url = `${window.location.origin}/?party=${encodeURIComponent(currentCode)}`;
-  await navigator.clipboard.writeText(url);
-  const btn = document.getElementById("party-copy-link-btn");
-  if (btn) btn.textContent = `Copied Code: ${currentCode}`;
-  setTimeout(() => {
-    if (btn) btn.textContent = "Copy Invite Link (For Mobile / Friends)";
-  }, 2000);
-});
-
-document.getElementById("party-leave-btn")?.addEventListener("click", leaveParty);
-
-const urlPartyCode = new URLSearchParams(window.location.search).get("party");
-if (urlPartyCode) {
-  joinParty(urlPartyCode);
-}
+})();

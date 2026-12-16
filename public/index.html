@@ -66,6 +66,55 @@
         font-weight: 700;
         background: rgba(225, 29, 46, 0.16);
       }
+
+      /* White / Light Theme Overrides */
+      body.kz-light-theme {
+        background: #f4f4f6 !important;
+        color: #111115 !important;
+      }
+      body.kz-light-theme .sidebar,
+      body.kz-light-theme .topbar,
+      body.kz-light-theme .player-bar,
+      body.kz-light-theme .queue-panel,
+      body.kz-light-theme .mobile-nav {
+        background: #ffffff !important;
+        color: #111115 !important;
+        border-color: rgba(0, 0, 0, 0.1) !important;
+      }
+      body.kz-light-theme .modal-card,
+      body.kz-light-theme #fb-profile-menu,
+      body.kz-light-theme .suggestions-dropdown {
+        background: #ffffff !important;
+        color: #111115 !important;
+        border-color: rgba(0, 0, 0, 0.12) !important;
+      }
+      body.kz-light-theme .nav-item,
+      body.kz-light-theme .btn-secondary,
+      body.kz-light-theme .btn-ghost-sm,
+      body.kz-light-theme .icon-btn,
+      body.kz-light-theme #fb-profile-menu button,
+      body.kz-light-theme #fb-menu-name {
+        color: #18181b !important;
+      }
+      body.kz-light-theme .btn-secondary,
+      body.kz-light-theme .search-form,
+      body.kz-light-theme .text-input {
+        background: #ececf0 !important;
+        color: #111115 !important;
+        border-color: rgba(0, 0, 0, 0.1) !important;
+      }
+      body.kz-light-theme .yt-album-card,
+      body.kz-light-theme .yt-playlist-card {
+        background: #ffffff !important;
+        color: #111115 !important;
+        box-shadow: 0 4px 14px rgba(0, 0, 0, 0.06);
+      }
+      body.kz-light-theme .track-row {
+        border-bottom-color: rgba(0, 0, 0, 0.07) !important;
+      }
+      body.kz-light-theme .track-row:hover {
+        background: rgba(0, 0, 0, 0.04) !important;
+      }
     </style>
   </head>
   <body>
@@ -184,7 +233,7 @@
             <button
               type="button"
               id="fb-profile-btn"
-              title="Account & Sync"
+              title="Account & Theme"
               style="display: flex; align-items: center; justify-content: center; width: 36px; height: 36px; border-radius: 50%; border: 1.5px solid rgba(255,255,255,0.18); background: #18181b; color: #fff; cursor: pointer; overflow: hidden; padding: 0; flex-shrink: 0;"
             >
               <img id="fb-avatar-img" alt="Profile" class="hidden" referrerpolicy="no-referrer" style="width: 100%; height: 100%; object-fit: cover;" />
@@ -194,12 +243,21 @@
             <div
               id="fb-profile-menu"
               class="hidden kz-anim-in"
-              style="position: absolute; right: 0; top: 45px; width: 245px; background: #141417; border: 1px solid rgba(255,255,255,0.12); border-radius: 12px; padding: 12px; box-shadow: 0 12px 32px rgba(0,0,0,0.65); z-index: 9998;"
+              style="position: absolute; right: 0; top: 45px; width: 255px; background: #141417; border: 1px solid rgba(255,255,255,0.12); border-radius: 12px; padding: 12px; box-shadow: 0 12px 32px rgba(0,0,0,0.65); z-index: 9998;"
             >
               <div style="padding-bottom: 10px; border-bottom: 1px solid rgba(255,255,255,0.08); margin-bottom: 8px;">
-                <div id="fb-menu-name" style="font-weight: 700; font-size: 14px; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">User</div>
+                <div id="fb-menu-name" style="font-weight: 700; font-size: 14.5px; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">User</div>
                 <div id="fb-menu-email" style="font-size: 12px; opacity: 0.65; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">Signed in</div>
                 <div style="font-size: 11px; color: #22c55e; margin-top: 4px;">● Cloud Sync Active</div>
+              </div>
+
+              <!-- Dark / White Theme Switch -->
+              <div style="display:flex; align-items:center; justify-content:space-between; padding:6px 8px; margin-bottom:6px; background:rgba(255,255,255,0.04); border-radius:8px;">
+                <span style="font-size:12.5px; font-weight:600;">Theme</span>
+                <div style="display:flex; gap:4px; background:rgba(0,0,0,0.25); padding:2px; border-radius:7px;">
+                  <button type="button" id="theme-dark-btn" style="border:none; border-radius:6px; padding:4px 9px; font-size:11.5px; font-weight:600; cursor:pointer; background:#e11d2e; color:#fff;">Dark</button>
+                  <button type="button" id="theme-light-btn" style="border:none; border-radius:6px; padding:4px 9px; font-size:11.5px; font-weight:600; cursor:pointer; background:transparent; color:inherit;">White</button>
+                </div>
               </div>
 
               <button type="button" id="fb-menu-liked-btn" style="width: 100%; text-align: left; background: transparent; border: none; color: #fff; padding: 8px 10px; border-radius: 8px; font-size: 13px; cursor: pointer; display: flex; justify-content: space-between;">
@@ -411,10 +469,10 @@
       role="dialog"
       aria-modal="true"
       aria-label="Now playing"
-      style="position: fixed; inset: 0; z-index: 9500; background: radial-gradient(circle at top, #27090d 0%, #09090b 65%); display: none; flex-direction: column; align-items: center; justify-content: space-between; padding: 20px 24px 32px 24px; overflow-y: auto;"
+      style="position: fixed; inset: 0; z-index: 9500; background: radial-gradient(circle at top, #27090d 0%, #09090b 65%); color: #fff; display: none; flex-direction: column; align-items: center; justify-content: space-between; padding: 20px 24px 32px 24px; overflow-y: auto;"
     >
       <div class="mfp-topbar" style="width: 100%; max-width: 520px; display: flex; align-items: center; justify-content: space-between;">
-        <button type="button" id="mfp-close-btn" class="icon-btn" aria-label="Minimize player" title="Close full-screen">
+        <button type="button" id="mfp-close-btn" class="icon-btn" aria-label="Minimize player" title="Close full-screen" style="color:#fff;">
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
             <path d="m6 9 6 6 6-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
           </svg>
@@ -428,15 +486,15 @@
         </div>
 
         <div style="display: flex; align-items: center; gap: 6px;">
-          <button type="button" id="mfp-lyrics-toggle-btn" class="btn-ghost-sm" style="font-size:11.5px; padding:5px 9px; border-radius:999px;" title="Toggle Synced Lyrics">
+          <button type="button" id="mfp-lyrics-toggle-btn" class="btn-ghost-sm" style="font-size:11.5px; padding:5px 9px; border-radius:999px; color:#fff;" title="Toggle Synced Lyrics">
             Lyrics
           </button>
-          <button type="button" id="mfp-eq-btn" class="icon-btn" aria-label="Sound Equalizer" title="Bass, Vocal, Crossfade & Speed">
+          <button type="button" id="mfp-eq-btn" class="icon-btn" aria-label="Sound Equalizer" title="Bass, Vocal, Crossfade & Speed" style="color:#fff;">
             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
               <path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
             </svg>
           </button>
-          <button type="button" id="mfp-queue-btn" class="icon-btn" aria-label="Open queue" title="Queue">
+          <button type="button" id="mfp-queue-btn" class="icon-btn" aria-label="Open queue" title="Queue" style="color:#fff;">
             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
               <path d="M4 6h16M4 12h10M4 18h10M18 13v6l4-3-4-3Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
             </svg>
@@ -474,7 +532,7 @@
             <div id="mfp-artist" class="mfp-artist" style="font-size: 14px; opacity: 0.75; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px;">Pick a song to start listening</div>
             <div id="mfp-album" style="font-size: 12px; opacity: 0.5; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px;"></div>
           </div>
-          <button type="button" id="mfp-like-btn" class="icon-btn" aria-label="Like track" style="font-size: 20px;">
+          <button type="button" id="mfp-like-btn" class="icon-btn" aria-label="Like track" style="font-size: 20px; color:#fff;">
             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
               <path d="M12 21s-7-4.35-9.33-8.36C.8 9.42 2.4 5.5 6.2 5.1c2.1-.22 4.05.78 5.8 2.6 1.75-1.82 3.7-2.82 5.8-2.6 3.8.4 5.4 4.32 3.53 7.54C19 16.65 12 21 12 21Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" />
             </svg>
@@ -490,12 +548,12 @@
         </div>
 
         <div class="mfp-controls" style="display: flex; align-items: center; justify-content: space-between; max-width: 380px; width: 100%; margin: 4px auto 0 auto;">
-          <button type="button" id="mfp-shuffle-btn" class="icon-btn" aria-label="Toggle shuffle">
+          <button type="button" id="mfp-shuffle-btn" class="icon-btn" aria-label="Toggle shuffle" style="color:#fff;">
             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
               <path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
             </svg>
           </button>
-          <button type="button" id="mfp-prev-btn" class="icon-btn" aria-label="Previous track">
+          <button type="button" id="mfp-prev-btn" class="icon-btn" aria-label="Previous track" style="color:#fff;">
             <svg class="icon-lg" viewBox="0 0 24 24" aria-hidden="true">
               <path d="M19 20 9 12l10-8v16ZM5 19V5" fill="currentColor" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
             </svg>
@@ -509,12 +567,12 @@
               <rect x="14" y="4" width="4" height="16" rx="1" fill="currentColor" />
             </svg>
           </button>
-          <button type="button" id="mfp-next-btn" class="icon-btn" aria-label="Next track">
+          <button type="button" id="mfp-next-btn" class="icon-btn" aria-label="Next track" style="color:#fff;">
             <svg class="icon-lg" viewBox="0 0 24 24" aria-hidden="true">
               <path d="M5 4l10 8-10 8V4ZM19 5v14" fill="currentColor" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
             </svg>
           </button>
-          <button type="button" id="mfp-repeat-btn" class="icon-btn repeat-btn" aria-label="Repeat mode">
+          <button type="button" id="mfp-repeat-btn" class="icon-btn repeat-btn" aria-label="Repeat mode" style="color:#fff;">
             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
               <path d="m17 2 4 4-4 4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
               <path d="M3 11v-1a4 4 0 0 1 4-4h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
@@ -527,9 +585,9 @@
       </div>
     </div>
 
-    <!-- Sound Equalizer, Quality, Crossfade & Speed Modal -->
+    <!-- Sound Equalizer, Quality, Crossfade, Default & Save Modal -->
     <div id="eq-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="eq-modal-title" style="z-index: 9996;">
-      <div class="modal-card kz-anim-in" style="max-width: 410px;">
+      <div class="modal-card kz-anim-in" style="max-width: 415px;">
         <div class="modal-header">
           <h2 id="eq-modal-title" class="modal-title">Sound Studio · EQ & Crossfade</h2>
           <button type="button" id="eq-close-btn" class="icon-btn" aria-label="Close equalizer">
@@ -541,7 +599,7 @@
 
         <div style="display: flex; flex-direction: column; gap: 13px; margin-top: 10px;">
           <div style="display: flex; gap: 6px; flex-wrap: wrap;">
-            <button type="button" class="btn-ghost-sm eq-preset-btn" data-preset="flat">Flat</button>
+            <button type="button" class="btn-ghost-sm eq-preset-btn" data-preset="default">Default</button>
             <button type="button" class="btn-ghost-sm eq-preset-btn" data-preset="bass">Bass Boost</button>
             <button type="button" class="btn-ghost-sm eq-preset-btn" data-preset="vocal">Clear Vocal</button>
             <button type="button" class="btn-ghost-sm eq-preset-btn" data-preset="lofi">Slowed + Bass</button>
@@ -570,9 +628,9 @@
 
           <div>
             <div style="display:flex; justify-content:space-between; font-size:12.5px; margin-bottom:4px;">
-              <span>Smooth Crossfade</span><span id="eq-crossfade-val" class="tabular-nums">3s</span>
+              <span>Smooth Crossfade</span><span id="eq-crossfade-val" class="tabular-nums">2s</span>
             </div>
-            <input id="eq-crossfade-slider" type="range" min="0" max="8" step="1" value="3" class="range-slider" style="width:100%;" />
+            <input id="eq-crossfade-slider" type="range" min="0" max="8" step="1" value="2" class="range-slider" style="width:100%;" />
           </div>
 
           <div>
@@ -588,6 +646,11 @@
               <option value="high">High (Best AAC/Opus)</option>
               <option value="saver">Data Saver (Low Bandwidth)</option>
             </select>
+          </div>
+
+          <div style="display:flex; gap:8px; margin-top:4px;">
+            <button type="button" id="eq-reset-default-btn" class="btn-secondary" style="flex:1;">Reset Default</button>
+            <button type="button" id="eq-save-btn" class="btn-primary" style="flex:1;">Save Settings</button>
           </div>
         </div>
       </div>
@@ -632,23 +695,23 @@
 
         <div id="party-active-view" class="hidden" style="display: none; flex-direction: column; gap: 12px; margin-top: 10px;">
           <div style="background: #18181b; border: 1px solid rgba(225,29,46,0.35); border-radius: 10px; padding: 12px; text-align: center;">
-            <div style="font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; opacity: 0.65;">Room Code</div>
+            <div style="font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; opacity: 0.65; color:#fff;">Room Code</div>
             <div id="party-room-code-display" style="font-size: 22px; font-weight: 800; letter-spacing: 0.08em; color: #ff5c6c; margin: 4px 0;">------</div>
             <div id="party-role-badge" style="font-size: 12px; color: #22c55e;">Connected</div>
           </div>
 
-          <div style="background:#141417; border:1px solid rgba(255,255,255,0.08); border-radius:10px; padding:10px 12px;">
+          <div style="background:#141417; color:#fff; border:1px solid rgba(255,255,255,0.08); border-radius:10px; padding:10px 12px;">
             <div style="font-size:11.5px; text-transform:uppercase; letter-spacing:0.06em; opacity:0.65; margin-bottom:6px;">
               Connected Listeners (<span id="party-members-count">1</span>)
             </div>
             <div id="party-members-list" style="display:flex; flex-direction:column; gap:6px; font-size:13px;"></div>
           </div>
 
-          <label style="display:flex; align-items:center; justify-content:space-between; background:#141417; padding:10px 12px; border-radius:10px; font-size:13px; cursor:pointer;">
+          <label style="display:flex; align-items:center; justify-content:space-between; background:#141417; color:#fff; padding:10px 12px; border-radius:10px; font-size:13px; cursor:pointer;">
             <span>Sync playback with Party</span>
             <input id="party-sync-toggle" type="checkbox" checked style="accent-color:#e11d2e; width:17px; height:17px;" />
           </label>
-          <p style="font-size:11.5px; opacity:0.6; margin-top:-6px;">
+          <p style="font-size:11.5px; opacity:0.65; margin-top:-6px;">
             Isse OFF karke aap party mein rehte hue bhi apna alag gaana play kar sakte hain.
           </p>
 

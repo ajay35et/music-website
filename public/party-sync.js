@@ -17,6 +17,7 @@
   let clockOffsetMs = 0;
   let lastAppliedPlaybackSeq = 0;
   let lastAppliedQueueSeq = 0;
+  let lastLocalActionAt = 0;
   let cachedQueue = [];
   let pingTimer = null;
 
@@ -94,6 +95,11 @@
     if (!forceApply && (pb.seq || 0) <= lastAppliedPlaybackSeq) return;
     lastAppliedPlaybackSeq = pb.seq || 0;
 
+    // Ignore heartbeat/echo right after this device triggered a local play/pause/seek
+    if (!forceApply && Date.now() - lastLocalActionAt < 1800) {
+      return;
+    }
+
     const rawTrack = pb.track || cachedQueue[pb.queueIndex || 0];
     if (!rawTrack) return;
 
@@ -160,8 +166,11 @@
           cachedQueue = msg.party.queue;
           lastAppliedQueueSeq = msg.party.queueSeq || 0;
         }
-        if (msg.party.playback) {
+        // Only apply welcome playback if we joined someone else's room (not our own new room)
+        if (msg.party.playback && myMemberId !== hostMemberId) {
           applyIncomingPlayback(msg.party.playback, true);
+        } else if (msg.party.playback) {
+          lastAppliedPlaybackSeq = msg.party.playback.seq || 0;
         }
         updatePartyUI();
         return;
@@ -183,6 +192,11 @@
 
       if (msg.type === "state" && msg.playback) {
         if (msg.hostId) hostMemberId = msg.hostId;
+        // Skip echo-back when this device itself initiated the action
+        if (msg.actorId && myMemberId && msg.actorId === myMemberId) {
+          lastAppliedPlaybackSeq = Math.max(lastAppliedPlaybackSeq, msg.playback.seq || 0);
+          return;
+        }
         if ((msg.playback.queueSeq || 0) > lastAppliedQueueSeq && ws?.readyState === 1) {
           ws.send(JSON.stringify({ type: "syncQueue" }));
         }
@@ -196,6 +210,7 @@
   }
 
   window.kzSendPartyControl = function (payload) {
+    lastLocalActionAt = Date.now();
     if (!ws || ws.readyState !== 1 || !currentCode) return;
     ws.send(JSON.stringify(payload));
   };

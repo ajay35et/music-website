@@ -1,147 +1,118 @@
-import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
 import {
   getAuth,
   GoogleAuthProvider,
   signInWithPopup,
-  signInWithEmailAndPassword,
-  createUserWithEmailAndPassword,
-  onAuthStateChanged,
-  signOut
-} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+  signOut,
+  onAuthStateChanged
+} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
 import {
   getFirestore,
   doc,
   getDoc,
   setDoc
-} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 
-const firebaseConfig = {
-  apiKey: "AIzaSyCiEhXfYTzHvzgTzV5cq9yEx3LEL6CoXDs",
-  authDomain: "music-site-8cd51.firebaseapp.com",
-  projectId: "music-site-8cd51",
-  storageBucket: "music-site-8cd51.firebasestorage.app",
-  messagingSenderId: "321203211840",
-  appId: "1:321203211840:web:7761ba4b2ae0effd6c99a5",
-  measurementId: "G-TWYWQ4HK88"
+// Apni purani firebase-sync.js se asli firebaseConfig object yahan paste karein:
+const firebaseConfig = window.KZCORD_FIREBASE_CONFIG || {
+  apiKey: "YOUR_FIREBASE_API_KEY",
+  authDomain: "YOUR_PROJECT.firebaseapp.com",
+  projectId: "YOUR_PROJECT_ID",
+  storageBucket: "YOUR_PROJECT.appspot.com",
+  messagingSenderId: "YOUR_SENDER_ID",
+  appId: "YOUR_APP_ID"
 };
 
-const app = initializeApp(firebaseConfig);
-const auth = getAuth(app);
-const db = getFirestore(app);
-const googleProvider = new GoogleAuthProvider();
+let auth = null;
+let db = null;
+const provider = new GoogleAuthProvider();
 
-const gate = document.getElementById("firebase-auth-gate");
-const errBox = document.getElementById("fb-auth-error");
-const signInBtn = document.getElementById("fb-account-btn");
-const profileTrigger = document.getElementById("fb-profile-trigger");
-const profileAvatar = document.getElementById("fb-profile-avatar");
-const profileInitials = document.getElementById("fb-profile-initials");
+try {
+  if (firebaseConfig.apiKey && firebaseConfig.apiKey !== "YOUR_FIREBASE_API_KEY") {
+    const app = initializeApp(firebaseConfig);
+    auth = getAuth(app);
+    db = getFirestore(app);
+  }
+} catch {}
+
+const profileBtn = document.getElementById("fb-profile-btn");
 const profileMenu = document.getElementById("fb-profile-menu");
-
-function revealAppShell() {
-  if (gate) gate.classList.add("hidden");
-  const shell = document.getElementById("app-shell");
-  const player = document.getElementById("player-bar");
-  const mobileNav = document.getElementById("mobile-nav");
-  if (shell) shell.classList.remove("hidden");
-  if (player) player.classList.remove("hidden");
-  if (mobileNav) mobileNav.classList.remove("hidden");
-}
-
-function showError(msg) {
-  if (!errBox) return;
-  errBox.textContent = msg;
-  errBox.classList.remove("hidden");
-}
-
-function clearError() {
-  if (!errBox) return;
-  errBox.textContent = "";
-  errBox.classList.add("hidden");
-}
+const avatarImg = document.getElementById("fb-avatar-img");
+const avatarInitials = document.getElementById("fb-avatar-initials");
+const menuNameEl = document.getElementById("fb-menu-name");
+const menuEmailEl = document.getElementById("fb-menu-email");
+const logoutBtn = document.getElementById("fb-menu-logout-btn");
 
 function updateMenuCounts() {
   try {
     const liked = JSON.parse(localStorage.getItem("kzcord_liked_songs_v1") || "[]");
     const pls = JSON.parse(localStorage.getItem("kzcord_playlists_v1") || "[]");
-    const lEl = document.getElementById("fb-menu-liked-count");
-    const pEl = document.getElementById("fb-menu-pl-count");
-    if (lEl) lEl.textContent = String(liked.length);
-    if (pEl) pEl.textContent = String(pls.length);
+    const likedEl = document.getElementById("fb-menu-liked-count");
+    const plEl = document.getElementById("fb-menu-pl-count");
+    if (likedEl) likedEl.textContent = String(liked.length);
+    if (plEl) plEl.textContent = String(pls.length);
   } catch {}
 }
 
-async function pullUserData(uid) {
-  try {
-    const snap = await getDoc(doc(db, "users", uid));
-    if (snap.exists() && snap.data().storageBackup) {
-      let changed = false;
-      for (const [k, v] of Object.entries(snap.data().storageBackup)) {
-        if (typeof v === "string" && localStorage.getItem(k) !== v) {
-          origSetItem(k, v);
-          changed = true;
-        }
-      }
-      if (changed && !sessionStorage.getItem("kzcord_synced_once")) {
-        sessionStorage.setItem("kzcord_synced_once", "true");
-        window.location.reload();
-      }
+function applyUserProfileUI(user) {
+  if (user) {
+    const displayName = user.displayName || user.email?.split("@")[0] || "KZCORD User";
+    const email = user.email || "Signed in";
+    const photoURL = user.photoURL || "";
+
+    localStorage.setItem("kzcord_user_name", displayName);
+    localStorage.setItem("kzcord_user_photo", photoURL);
+
+    if (menuNameEl) menuNameEl.textContent = displayName;
+    if (menuEmailEl) menuEmailEl.textContent = email;
+
+    if (photoURL && avatarImg) {
+      avatarImg.src = photoURL;
+      avatarImg.classList.remove("hidden");
+      avatarInitials?.classList.add("hidden");
+    } else if (avatarInitials) {
+      avatarInitials.textContent = displayName.charAt(0).toUpperCase() || "U";
+      avatarInitials.classList.remove("hidden");
+      avatarImg?.classList.add("hidden");
     }
-  } catch (e) {
-    console.warn("[KZCORD] Firestore pull error:", e);
+
+    if (logoutBtn) logoutBtn.textContent = "Logout";
+  } else {
+    const savedName = localStorage.getItem("kzcord_user_name") || "Guest User";
+    const savedPhoto = localStorage.getItem("kzcord_user_photo") || "";
+
+    if (menuNameEl) menuNameEl.textContent = savedName;
+    if (menuEmailEl) menuEmailEl.textContent = auth ? "Tap below to Sign In with Google" : "Local Sync Mode";
+
+    if (savedPhoto && avatarImg) {
+      avatarImg.src = savedPhoto;
+      avatarImg.classList.remove("hidden");
+      avatarInitials?.classList.add("hidden");
+    } else if (avatarInitials) {
+      avatarInitials.textContent = savedName.charAt(0).toUpperCase() || "U";
+      avatarInitials.classList.remove("hidden");
+      avatarImg?.classList.add("hidden");
+    }
+
+    if (logoutBtn) logoutBtn.textContent = auth ? "Sign In with Google" : "Set Display Name";
   }
+  updateMenuCounts();
 }
 
-async function pushUserData(uid) {
-  try {
-    const backup = {};
-    for (let i = 0; i < localStorage.length; i++) {
-      const k = localStorage.key(i);
-      if (k && !k.startsWith("kzcord_cache_")) {
-        backup[k] = localStorage.getItem(k);
-      }
-    }
-    await setDoc(doc(db, "users", uid), {
-      email: auth.currentUser?.email || "",
-      name: auth.currentUser?.displayName || "",
-      updatedAt: new Date().toISOString(),
-      storageBackup: backup
-    }, { merge: true });
-  } catch (e) {
-    console.warn("[KZCORD] Firestore push error:", e);
-  }
-}
-
-const origSetItem = localStorage.setItem.bind(localStorage);
-localStorage.setItem = (k, v) => {
-  origSetItem(k, v);
-  if (auth.currentUser && !k.startsWith("kzcord_cache_")) {
-    clearTimeout(window.__kzSyncDebounce);
-    window.__kzSyncDebounce = setTimeout(() => pushUserData(auth.currentUser.uid), 1000);
-  }
-};
-
-// Profile Icon Dropdown Toggle
-if (profileTrigger && profileMenu) {
-  profileTrigger.onclick = (e) => {
-    e.stopPropagation();
-    updateMenuCounts();
-    const isHidden = profileMenu.classList.contains("hidden");
-    profileMenu.classList.toggle("hidden", !isHidden);
-  };
-  document.addEventListener("click", (e) => {
-    if (!profileMenu.contains(e.target) && !profileTrigger.contains(e.target)) {
-      profileMenu.classList.add("hidden");
-    }
-  });
-}
-
-document.getElementById("fb-menu-logout-btn")?.addEventListener("click", () => {
-  profileMenu?.classList.add("hidden");
-  sessionStorage.removeItem("kzcord_synced_once");
-  signOut(auth);
+// Toggle Profile Dropdown
+profileBtn?.addEventListener("click", (e) => {
+  e.stopPropagation();
+  updateMenuCounts();
+  profileMenu?.classList.toggle("hidden");
 });
 
+document.addEventListener("click", (e) => {
+  if (!e.target.closest("#fb-profile-menu") && !e.target.closest("#fb-profile-btn")) {
+    profileMenu?.classList.add("hidden");
+  }
+});
+
+// Profile Menu Quick Actions
 document.getElementById("fb-menu-liked-btn")?.addEventListener("click", () => {
   profileMenu?.classList.add("hidden");
   document.querySelector('[data-nav="liked"]')?.click();
@@ -154,103 +125,71 @@ document.getElementById("fb-menu-playlists-btn")?.addEventListener("click", () =
 
 document.getElementById("fb-menu-refresh-cache-btn")?.addEventListener("click", () => {
   profileMenu?.classList.add("hidden");
-  Object.keys(localStorage).forEach((k) => {
-    if (k.startsWith("kzcord_cache_")) localStorage.removeItem(k);
-  });
+  Object.keys(localStorage)
+    .filter((k) => k.startsWith("kzcord_cache_"))
+    .forEach((k) => localStorage.removeItem(k));
   window.location.reload();
 });
 
-onAuthStateChanged(auth, async (user) => {
-  if (user) {
-    revealAppShell();
-    const name = user.displayName || user.email?.split("@")[0] || "User";
-    const email = user.email || "";
-
-    if (signInBtn) {
-      signInBtn.style.display = "none";
-      signInBtn.classList.add("hidden");
-    }
-    if (profileTrigger) {
-      profileTrigger.classList.remove("hidden");
-      profileTrigger.style.display = "inline-flex";
-    }
-
-    if (user.photoURL && profileAvatar) {
-      profileAvatar.src = user.photoURL;
-      profileAvatar.style.display = "block";
-      if (profileInitials) profileInitials.style.display = "none";
-    } else if (profileInitials) {
-      profileInitials.textContent = name.charAt(0).toUpperCase();
-      profileInitials.style.display = "inline-flex";
-      if (profileAvatar) profileAvatar.style.display = "none";
-    }
-
-    const menuName = document.getElementById("fb-menu-name");
-    const menuEmail = document.getElementById("fb-menu-email");
-    if (menuName) menuName.textContent = name;
-    if (menuEmail) menuEmail.textContent = email;
-
-    await pullUserData(user.uid);
-    await pushUserData(user.uid);
-  } else {
-    if (profileTrigger) {
-      profileTrigger.style.display = "none";
-      profileTrigger.classList.add("hidden");
-    }
-    profileMenu?.classList.add("hidden");
-    if (signInBtn) {
-      signInBtn.classList.remove("hidden");
-      signInBtn.style.display = "inline-flex";
-      signInBtn.textContent = "Sign In";
-      signInBtn.onclick = () => {
-        clearError();
-        if (gate) gate.classList.remove("hidden");
-      };
-    }
-    if (!sessionStorage.getItem("kzcord_guest_mode")) {
-      if (gate) gate.classList.remove("hidden");
+// Login / Logout / Custom Display Name Handler
+logoutBtn?.addEventListener("click", async () => {
+  profileMenu?.classList.add("hidden");
+  if (auth) {
+    if (auth.currentUser) {
+      await signOut(auth).catch(() => {});
+      localStorage.removeItem("kzcord_user_name");
+      localStorage.removeItem("kzcord_user_photo");
+      applyUserProfileUI(null);
     } else {
-      revealAppShell();
+      try {
+        await signInWithPopup(auth, provider);
+      } catch {}
+    }
+  } else {
+    const newName = prompt("Enter your Display Name for KZCORD & Listen Party:", menuNameEl?.textContent || "");
+    if (newName && newName.trim()) {
+      localStorage.setItem("kzcord_user_name", newName.trim());
+      applyUserProfileUI(null);
     }
   }
 });
 
-document.getElementById("fb-yt-google-btn")?.addEventListener("click", async () => {
-  try {
-    clearError();
-    await signInWithPopup(auth, googleProvider);
-  } catch (e) {
-    showError(e.message);
-  }
-});
+// Cloud Firestore Sync on Auth State Change
+if (auth) {
+  onAuthStateChanged(auth, async (user) => {
+    applyUserProfileUI(user);
+    if (!user || !db) return;
 
-document.getElementById("fb-auth-form")?.addEventListener("submit", async (ev) => {
-  ev.preventDefault();
-  const email = document.getElementById("fb-email-input").value.trim();
-  const pass = document.getElementById("fb-password-input").value;
-  try {
-    clearError();
-    await signInWithEmailAndPassword(auth, email, pass);
-  } catch (e) {
-    showError(e.message);
-  }
-});
+    try {
+      const userDocRef = doc(db, "kzcord_users", user.uid);
+      const snap = await getDoc(userDocRef);
+      const localLiked = JSON.parse(localStorage.getItem("kzcord_liked_songs_v1") || "[]");
+      const localPlaylists = JSON.parse(localStorage.getItem("kzcord_playlists_v1") || "[]");
 
-document.getElementById("fb-signup-btn")?.addEventListener("click", async () => {
-  const email = document.getElementById("fb-email-input").value.trim();
-  const pass = document.getElementById("fb-password-input").value;
-  if (!email || pass.length < 6) {
-    return showError("Valid email aur kam se kam 6 characters ka password dalein.");
-  }
-  try {
-    clearError();
-    await createUserWithEmailAndPassword(auth, email, pass);
-  } catch (e) {
-    showError(e.message);
-  }
-});
-
-document.getElementById("fb-guest-btn")?.addEventListener("click", () => {
-  sessionStorage.setItem("kzcord_guest_mode", "true");
-  revealAppShell();
-});
+      if (snap.exists()) {
+        const remote = snap.data();
+        if (Array.isArray(remote.likedSongs) && remote.likedSongs.length > localLiked.length) {
+          localStorage.setItem("kzcord_liked_songs_v1", JSON.stringify(remote.likedSongs));
+        }
+        if (Array.isArray(remote.playlists) && remote.playlists.length > localPlaylists.length) {
+          localStorage.setItem("kzcord_playlists_v1", JSON.stringify(remote.playlists));
+        }
+        updateMenuCounts();
+      } else {
+        await setDoc(
+          userDocRef,
+          {
+            displayName: user.displayName || "",
+            photoURL: user.photoURL || "",
+            likedSongs: localLiked,
+            playlists: localPlaylists,
+            updatedAt: Date.now()
+          },
+          { merge: true }
+        );
+      }
+    } catch {}
+  });
+} else {
+  applyUserProfileUI(null);
+}

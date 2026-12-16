@@ -1000,7 +1000,7 @@
       if (state.engine === "html5" && audio.paused && !switchedToFallback) {
         triggerFallback();
       }
-    }, 1800);
+    }, 600);
 
     try {
       await audio.play();

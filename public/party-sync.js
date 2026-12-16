@@ -1,5 +1,5 @@
 (() => {
-  const PARTY_API_BASE = window.KZCORD_API_BASE || "[https://music-website-3qz9.onrender.com](https://music-website-3qz9.onrender.com)";
+  const PARTY_API_BASE = window.KZCORD_API_BASE || "https://music-website-3qz9.onrender.com";
   const PARTY_WS_BASE = PARTY_API_BASE.replace(/^http/i, "ws");
 
   const DEVICE_ID_KEY = "kzcord_party_device_id_v1";
@@ -14,6 +14,7 @@
   let myMemberId = null;
   let hostMemberId = null;
   let hostDisplayName = "Host";
+  let currentMembers = [];
   let syncWithPartyEnabled = true;
   let ws = null;
   let clockOffsetMs = 0;
@@ -47,10 +48,41 @@
 
   function resolveHostNameFromMembers(members, hostId) {
     if (!Array.isArray(members)) return;
+    currentMembers = members;
     const hostObj = members.find((m) => m.id === hostId || m.isHost);
     if (hostObj) {
       hostDisplayName = (hostObj.displayName || hostObj.name || "Host").replace(/\s*\(Web\)$/i, "");
     }
+  }
+
+  function renderMembersList() {
+    const listEl = document.getElementById("party-members-list");
+    const countEl = document.getElementById("party-members-count");
+    if (countEl) countEl.textContent = String(currentMembers.length || 1);
+    if (!listEl) return;
+
+    if (!currentMembers.length) {
+      listEl.innerHTML = `<div style="opacity:0.7;">● ${hostDisplayName} (Host)</div>`;
+      return;
+    }
+
+    listEl.innerHTML = currentMembers
+      .map((m) => {
+        const cleanName = String(m.displayName || m.name || "Listener").replace(/</g, "&lt;");
+        const isHost = m.id === hostMemberId || m.isHost;
+        const isMe = m.id === myMemberId;
+        const dotColor = m.connected === false ? "#71717a" : "#22c55e";
+        return `
+          <div style="display:flex; align-items:center; justify-content:space-between; padding:4px 0;">
+            <div style="display:flex; align-items:center; gap:8px;">
+              <span style="width:7px; height:7px; border-radius:50%; background:${dotColor};"></span>
+              <span>${cleanName}${isMe ? " (You)" : ""}</span>
+            </div>
+            <span style="font-size:11px; opacity:0.65;">${isHost ? "Host" : "Listener"}</span>
+          </div>
+        `;
+      })
+      .join("");
   }
 
   function updatePartyUI() {
@@ -81,6 +113,7 @@
             ? `Joined ${hostDisplayName}'s Party · Live Synced`
             : `In ${hostDisplayName}'s Party · Solo Listening`;
       }
+      renderMembersList();
     } else {
       if (statusDot) {
         statusDot.style.background = "#71717a";
@@ -238,7 +271,6 @@
   }
 
   window.kzSendPartyControl = function (payload) {
-    // If user turned off "Sync playback with Party", allow solo playback without overwriting room
     if (!syncWithPartyEnabled) return;
     lastLocalActionAt = Date.now();
     if (!ws || ws.readyState !== 1 || !currentCode) return;
@@ -290,6 +322,7 @@
       myMemberId = data.memberId || data.you?.id;
       hostMemberId = data.party?.hostId || myMemberId;
       hostDisplayName = myName;
+      currentMembers = data.party?.members || [];
       syncWithPartyEnabled = true;
       if (syncToggle) syncToggle.checked = true;
       lastAppliedPlaybackSeq = 0;
@@ -366,6 +399,7 @@
     myMemberId = null;
     hostMemberId = null;
     hostDisplayName = "Host";
+    currentMembers = [];
     lastAppliedPlaybackSeq = 0;
     updatePartyUI();
   }

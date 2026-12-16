@@ -1,5 +1,5 @@
 (() => {
-  const PARTY_API_BASE = window.KZCORD_API_BASE || "https://music-website-3qz9.onrender.com";
+  const PARTY_API_BASE = window.KZCORD_API_BASE || "[https://music-website-3qz9.onrender.com](https://music-website-3qz9.onrender.com)";
   const PARTY_WS_BASE = PARTY_API_BASE.replace(/^http/i, "ws");
 
   const DEVICE_ID_KEY = "kzcord_party_device_id_v1";
@@ -13,6 +13,8 @@
   let memberToken = null;
   let myMemberId = null;
   let hostMemberId = null;
+  let hostDisplayName = "Host";
+  let syncWithPartyEnabled = true;
   let ws = null;
   let clockOffsetMs = 0;
   let lastAppliedPlaybackSeq = 0;
@@ -26,6 +28,7 @@
   const activeView = document.getElementById("party-active-view");
   const statusDot = document.getElementById("party-status-dot");
   const btnLabel = document.getElementById("party-btn-label");
+  const syncToggle = document.getElementById("party-sync-toggle");
 
   function normalizeCode(raw) {
     return String(raw || "")
@@ -38,13 +41,27 @@
 
   function getUserDisplayName() {
     const menuName = document.getElementById("fb-menu-name")?.textContent?.trim();
-    return menuName && menuName !== "User" ? `${menuName} (Web)` : "KZCORD Web";
+    if (menuName && menuName !== "User") return menuName;
+    return "KZCORD User";
+  }
+
+  function resolveHostNameFromMembers(members, hostId) {
+    if (!Array.isArray(members)) return;
+    const hostObj = members.find((m) => m.id === hostId || m.isHost);
+    if (hostObj) {
+      hostDisplayName = (hostObj.displayName || hostObj.name || "Host").replace(/\s*\(Web\)$/i, "");
+    }
   }
 
   function updatePartyUI() {
     if (currentCode) {
-      if (statusDot) statusDot.style.background = "#22c55e";
-      if (btnLabel) btnLabel.textContent = currentCode;
+      if (statusDot) {
+        statusDot.style.background = syncWithPartyEnabled ? "#22c55e" : "#f59e0b";
+        statusDot.classList.add("kz-live-dot");
+      }
+      if (btnLabel) {
+        btnLabel.textContent = `${hostDisplayName}'s Party`;
+      }
       if (setupView) {
         setupView.style.display = "none";
         setupView.classList.add("hidden");
@@ -59,11 +76,16 @@
       if (roleBadge) {
         const isHost = myMemberId && myMemberId === hostMemberId;
         roleBadge.textContent = isHost
-          ? "Party Active · Host"
-          : "Party Active · Live Synced";
+          ? `Host: ${hostDisplayName} · You control the room`
+          : syncWithPartyEnabled
+            ? `Joined ${hostDisplayName}'s Party · Live Synced`
+            : `In ${hostDisplayName}'s Party · Solo Listening`;
       }
     } else {
-      if (statusDot) statusDot.style.background = "#71717a";
+      if (statusDot) {
+        statusDot.style.background = "#71717a";
+        statusDot.classList.remove("kz-live-dot");
+      }
       if (btnLabel) btnLabel.textContent = "Party";
       if (activeView) {
         activeView.style.display = "none";
@@ -90,23 +112,11 @@
     return Math.max(0, (baseMs + (nowServer - anchor)) / 1000);
   }
 
-  function applyIncomingPlayback(pb, forceApply = false) {
-    if (!pb) return;
-    if (!forceApply && (pb.seq || 0) <= lastAppliedPlaybackSeq) return;
-    lastAppliedPlaybackSeq = pb.seq || 0;
-
-    // Ignore heartbeat/echo right after this device triggered a local play/pause/seek
-    if (!forceApply && Date.now() - lastLocalActionAt < 1800) {
-      return;
-    }
-
-    const rawTrack = pb.track || cachedQueue[pb.queueIndex || 0];
-    if (!rawTrack) return;
-
+  function normalizeIncomingTrack(rawTrack) {
+    if (!rawTrack) return null;
     const videoId = rawTrack.id || rawTrack.videoId;
-    if (!videoId) return;
-
-    const normalizedTrack = {
+    if (!videoId) return null;
+    return {
       id: videoId,
       title: rawTrack.title || "Track",
       artists: Array.isArray(rawTrack.artists)
@@ -116,11 +126,29 @@
       thumbnail: rawTrack.thumbnail || rawTrack.thumbnailUrl || "",
       durationSeconds: rawTrack.durationSeconds || Math.floor((rawTrack.durationMs || 0) / 1000)
     };
+  }
 
+  function applyIncomingPlayback(pb, forceApply = false) {
+    if (!pb || !syncWithPartyEnabled) return;
+    if (!forceApply && (pb.seq || 0) <= lastAppliedPlaybackSeq) return;
+    lastAppliedPlaybackSeq = pb.seq || 0;
+
+    if (!forceApply && Date.now() - lastLocalActionAt < 1800) {
+      return;
+    }
+
+    const rawTrack = pb.track || cachedQueue[pb.queueIndex || 0];
+    const normalizedTrack = normalizeIncomingTrack(rawTrack);
+    if (!normalizedTrack) return;
+
+    const normalizedQueue = cachedQueue.map(normalizeIncomingTrack).filter(Boolean);
     const positionSec = computeExpectedPositionSec(pb);
+
     if (typeof window.__kzApplyPartySync === "function") {
       window.__kzApplyPartySync({
         track: normalizedTrack,
+        queue: normalizedQueue.length ? normalizedQueue : [normalizedTrack],
+        queueIndex: typeof pb.queueIndex === "number" ? pb.queueIndex : 0,
         isPlaying: Boolean(pb.isPlaying),
         positionSec
       });
@@ -162,11 +190,11 @@
 
       if (msg.type === "welcome" && msg.party) {
         hostMemberId = msg.party.hostId;
+        resolveHostNameFromMembers(msg.party.members, hostMemberId);
         if (Array.isArray(msg.party.queue)) {
           cachedQueue = msg.party.queue;
           lastAppliedQueueSeq = msg.party.queueSeq || 0;
         }
-        // Only apply welcome playback if we joined someone else's room (not our own new room)
         if (msg.party.playback && myMemberId !== hostMemberId) {
           applyIncomingPlayback(msg.party.playback, true);
         } else if (msg.party.playback) {
@@ -178,6 +206,7 @@
 
       if (msg.type === "members") {
         hostMemberId = msg.hostId || hostMemberId;
+        resolveHostNameFromMembers(msg.members, hostMemberId);
         updatePartyUI();
         return;
       }
@@ -192,7 +221,6 @@
 
       if (msg.type === "state" && msg.playback) {
         if (msg.hostId) hostMemberId = msg.hostId;
-        // Skip echo-back when this device itself initiated the action
         if (msg.actorId && myMemberId && msg.actorId === myMemberId) {
           lastAppliedPlaybackSeq = Math.max(lastAppliedPlaybackSeq, msg.playback.seq || 0);
           return;
@@ -210,6 +238,8 @@
   }
 
   window.kzSendPartyControl = function (payload) {
+    // If user turned off "Sync playback with Party", allow solo playback without overwriting room
+    if (!syncWithPartyEnabled) return;
     lastLocalActionAt = Date.now();
     if (!ws || ws.readyState !== 1 || !currentCode) return;
     ws.send(JSON.stringify(payload));
@@ -226,6 +256,7 @@
     }
 
     try {
+      const myName = getUserDisplayName();
       const initialTrack = window.__kzGetCurrentTrack ? window.__kzGetCurrentTrack() : null;
       const queue = initialTrack
         ? [
@@ -244,7 +275,8 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           deviceId,
-          name: getUserDisplayName(),
+          name: myName,
+          displayName: myName,
           queue,
           queueIndex: 0
         })
@@ -257,6 +289,9 @@
       memberToken = data.token;
       myMemberId = data.memberId || data.you?.id;
       hostMemberId = data.party?.hostId || myMemberId;
+      hostDisplayName = myName;
+      syncWithPartyEnabled = true;
+      if (syncToggle) syncToggle.checked = true;
       lastAppliedPlaybackSeq = 0;
 
       connectWebSocket(currentCode, memberToken);
@@ -280,12 +315,14 @@
     if (!code) return;
 
     try {
+      const myName = getUserDisplayName();
       const res = await fetch(`${PARTY_API_BASE}/api/parties/${encodeURIComponent(code)}/join`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           deviceId,
-          name: getUserDisplayName()
+          name: myName,
+          displayName: myName
         })
       });
 
@@ -299,6 +336,9 @@
       memberToken = data.token;
       myMemberId = data.memberId || data.you?.id;
       hostMemberId = data.party?.hostId || "";
+      resolveHostNameFromMembers(data.party?.members, hostMemberId);
+      syncWithPartyEnabled = true;
+      if (syncToggle) syncToggle.checked = true;
       lastAppliedPlaybackSeq = 0;
 
       connectWebSocket(currentCode, memberToken);
@@ -325,9 +365,20 @@
     memberToken = null;
     myMemberId = null;
     hostMemberId = null;
+    hostDisplayName = "Host";
     lastAppliedPlaybackSeq = 0;
     updatePartyUI();
   }
+
+  syncToggle?.addEventListener("change", () => {
+    syncWithPartyEnabled = syncToggle.checked;
+    updatePartyUI();
+    if (syncWithPartyEnabled && ws && ws.readyState === 1) {
+      lastAppliedPlaybackSeq = 0;
+      ws.send(JSON.stringify({ type: "syncQueue" }));
+      ws.send(JSON.stringify({ type: "ping", clientMs: Date.now() }));
+    }
+  });
 
   document.getElementById("party-open-btn")?.addEventListener("click", () => {
     updatePartyUI();

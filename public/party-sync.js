@@ -330,22 +330,80 @@
     syncTopbarPartyPill(rawMembers.length);
   }
 
-  // --- Connect / Create / Join Party via WebSocket ---
-  function connectPartySocket(mode, requestedRoomCode = "") {
+   // --- Connect / Create / Join Party via WebSocket (With Render Wake-Up & Auto-Retry) ---
+  let connectAttempt = 0;
+
+  function setPartyButtonsBusy(busy, labelText = "") {
+    const createBtn = document.getElementById("party-create-btn");
+    const joinBtn = document.querySelector("#party-join-form button[type='submit']");
+    if (createBtn) {
+      createBtn.disabled = busy;
+      createBtn.textContent = busy ? labelText || "Waking server & creating..." : "+ Create New Party";
+    }
+    if (joinBtn) {
+      joinBtn.disabled = busy;
+      joinBtn.textContent = busy ? "Joining..." : "Join";
+    }
+  }
+
+  async function wakeBackendBeforeSocket() {
+    try {
+      const controller = new AbortController();
+      const t = setTimeout(() => controller.abort(), 6000);
+      await fetch(`${API_BASE}/api/health`, { signal: controller.signal });
+      clearTimeout(t);
+    } catch {}
+  }
+
+  async function connectPartySocket(mode, requestedRoomCode = "", isRetry = false) {
+    if (!isRetry) connectAttempt = 0;
+    connectAttempt += 1;
+
     if (partyState.ws) {
       try {
+        partyState.ws.onclose = null;
         partyState.ws.close();
       } catch {}
       partyState.ws = null;
     }
 
     partyState.manualLeave = false;
+    setPartyButtonsBusy(
+      true,
+      connectAttempt > 1 ? `Server waking up (Retry ${connectAttempt}/3)...` : "Connecting to Party server..."
+    );
+
+    // Wake Render backend first if cold-starting
+    await wakeBackendBeforeSocket();
+
     const { name, photoURL } = getCurrentUserIdentity();
-    const ws = new WebSocket(`${WS_BASE}/ws/party`);
+    let opened = false;
+    let ws;
+
+    try {
+      ws = new WebSocket(`${WS_BASE}/ws/party`);
+    } catch {
+      setPartyButtonsBusy(false);
+      showPartyToast("Could not open Party WebSocket connection.");
+      return;
+    }
+
     partyState.ws = ws;
     window.kzPartyWs = ws;
 
+    const connectTimeout = setTimeout(() => {
+      if (!opened) {
+        try {
+          ws.close();
+        } catch {}
+      }
+    }, 12000);
+
     ws.onopen = () => {
+      opened = true;
+      clearTimeout(connectTimeout);
+      setPartyButtonsBusy(false);
+
       if (mode === "create") {
         ws.send(JSON.stringify({ type: "create", name, photoURL }));
       } else {
@@ -374,6 +432,7 @@
       }
 
       if (msg.type === "party_state" || msg.type === "joined" || msg.type === "created") {
+        setPartyButtonsBusy(false);
         partyState.roomId = msg.roomId || partyState.roomId;
         partyState.hostId = msg.hostId || partyState.hostId;
         if (typeof msg.canControl === "boolean") {
@@ -383,27 +442,28 @@
           if (me) partyState.myCanControl = me.canControl !== false;
         }
 
-        // If host just created room and already has a track playing, broadcast it to room
-        if (msg.type === "created" && typeof window.__kzGetCurrentTrack === "function") {
-          const curTrack = window.__kzGetCurrentTrack();
-          if (curTrack) {
-            window.kzSendPartyControl({
-              action: "setQueue",
-              track: {
-                ...curTrack,
-                videoId: curTrack.id,
-                thumbnailUrl: curTrack.thumbnail || curTrack.thumbnailUrl || ""
-              },
-              isPlaying: true,
-              positionMs: 0
-            });
+        if (msg.type === "created") {
+          showPartyToast(`Party Created! Code: ${partyState.roomId}`);
+          if (typeof window.__kzGetCurrentTrack === "function") {
+            const curTrack = window.__kzGetCurrentTrack();
+            if (curTrack) {
+              window.kzSendPartyControl({
+                action: "setQueue",
+                track: {
+                  ...curTrack,
+                  videoId: curTrack.id,
+                  thumbnailUrl: curTrack.thumbnail || curTrack.thumbnailUrl || ""
+                },
+                isPlaying: true,
+                positionMs: 0
+              });
+            }
           }
         }
 
         updatePartyUIState();
         renderPartyMembers(msg.members);
 
-        // Apply continuous room playback sync if toggle is enabled
         const syncToggle = document.getElementById("party-sync-toggle");
         const shouldSync = !syncToggle || syncToggle.checked;
         if (shouldSync && msg.playback && msg.playback.track && typeof window.__kzApplyPartySync === "function") {
@@ -430,16 +490,39 @@
         showPartyToast(msg.reason || "Party Leader removed you from the party");
         leavePartyRoom(true);
       } else if (msg.type === "error") {
+        setPartyButtonsBusy(false);
         showPartyToast(msg.message || "Party sync error");
       }
     };
 
+    ws.onerror = () => {
+      clearTimeout(connectTimeout);
+    };
+
     ws.onclose = () => {
-      if (!partyState.manualLeave && partyState.roomId) {
+      clearTimeout(connectTimeout);
+      if (partyState.manualLeave) {
+        setPartyButtonsBusy(false);
+        return;
+      }
+
+      // Retry up to 3 times if Render backend was still waking up
+      if (!opened && connectAttempt < 3) {
+        setTimeout(() => {
+          connectPartySocket(mode, requestedRoomCode, true);
+        }, 2500);
+        return;
+      }
+
+      setPartyButtonsBusy(false);
+
+      if (partyState.roomId) {
         clearTimeout(partyState.reconnectTimer);
         partyState.reconnectTimer = setTimeout(() => {
           connectPartySocket("join", partyState.roomId);
         }, 3000);
+      } else if (!opened) {
+        showPartyToast("Party server is waking up. Please click Create Party again in 10s.");
       }
     };
   }
@@ -447,6 +530,7 @@
   function leavePartyRoom(skipSocketClose = false) {
     partyState.manualLeave = true;
     clearTimeout(partyState.reconnectTimer);
+    setPartyButtonsBusy(false);
     if (!skipSocketClose && partyState.ws) {
       try {
         partyState.ws.send(JSON.stringify({ type: "leave", roomId: partyState.roomId }));
@@ -472,7 +556,7 @@
       return;
     }
     if (partyState.myCanControl === false) {
-      return; // Host disabled control for this listener
+      return;
     }
     partyState.ws.send(
       JSON.stringify({

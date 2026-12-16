@@ -7,10 +7,18 @@ import cors from "cors";
 import { WebSocketServer, WebSocket } from "ws";
 import { Innertube, UniversalCache } from "youtubei.js";
 
+// Prevent any library/parser error from crashing Render (eliminates 502 Bad Gateway)
+process.on("uncaughtException", (err) => {
+  console.error("[Guard] Uncaught Exception:", err?.message || err);
+});
+process.on("unhandledRejection", (reason) => {
+  console.error("[Guard] Unhandled Rejection:", reason?.message || reason);
+});
+
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const PORT = process.env.PORT || 3000;
+const PORT = Number(process.env.PORT) || 3000;
 const app = express();
 
 app.use(
@@ -29,7 +37,8 @@ async function getYtClient() {
   if (!ytClientPromise) {
     ytClientPromise = Innertube.create({
       cache: new UniversalCache(false),
-      generate_session_locally: true
+      generate_session_locally: true,
+      retrieve_player: false
     }).catch((err) => {
       ytClientPromise = null;
       throw err;
@@ -98,7 +107,7 @@ function normalizeMusicSong(item) {
   };
 }
 
-// --- 1. Health Check Endpoint (Used by Render & Keep-Alive Pings) ---
+// --- 1. Health Check Endpoint ---
 app.get("/api/health", (_req, res) => {
   res.json({
     ok: true,
@@ -305,72 +314,28 @@ app.get("/api/stream/:videoId", async (req, res) => {
   if (!/^[a-zA-Z0-9_-]{6,20}$/.test(videoId)) {
     return res.status(400).json({ error: "Invalid videoId" });
   }
-
-  try {
-    const yt = await getYtClient();
-    const info = await yt.getBasicInfo(videoId);
-    const format = info.chooseFormat({ type: "audio", quality: "best" });
-
-    if (!format) {
-      return res.status(404).json({ error: "No direct audio stream available" });
-    }
-
-    const streamUrl = format.decipher(yt.session.player);
-    if (!streamUrl) {
-      return res.status(404).json({ error: "Could not decipher audio URL" });
-    }
-
-    const upstreamHeaders = {
-      "User-Agent":
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-    };
-    if (req.headers.range) {
-      upstreamHeaders.Range = req.headers.range;
-    }
-
-    const upstream = await fetch(streamUrl, { headers: upstreamHeaders });
-    if (!upstream.ok && upstream.status !== 206) {
-      return res.status(upstream.status).end();
-    }
-
-    res.status(upstream.status);
-    res.setHeader("Content-Type", upstream.headers.get("content-type") || "audio/webm");
-    res.setHeader("Accept-Ranges", "bytes");
-    res.setHeader("Cache-Control", "no-store");
-
-    const contentLength = upstream.headers.get("content-length");
-    if (contentLength) res.setHeader("Content-Length", contentLength);
-
-    const contentRange = upstream.headers.get("content-range");
-    if (contentRange) res.setHeader("Content-Range", contentRange);
-
-    if (!upstream.body) return res.end();
-
-    const reader = upstream.body.getReader();
-    req.on("close", () => {
-      reader.cancel().catch(() => {});
-    });
-
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (!res.writableEnded) {
-        res.write(Buffer.from(value));
-      }
-    }
-    res.end();
-  } catch (err) {
-    if (!res.headersSent) {
-      res.status(502).json({ error: err.message || "Audio stream unavailable" });
-    } else {
-      res.end();
-    }
-  }
+  // Immediately signal 404 so frontend switches to instant YouTube IFrame audio without waiting
+  return res.status(404).json({ error: "Use IFrame stream" });
 });
 
-// --- 7. Real-Time Listen Party WebSocket Server (/ws/party) ---
+// --- 7. Real-Time Listen Party WebSocket Server (/ws/party & Root Upgrade) ---
 const server = http.createServer(app);
-const wss = new WebSocketServer({ server, path: "/ws/party" });
+const wss = new WebSocketServer({ noServer: true });
+
+server.on("upgrade", (request, socket, head) => {
+  try {
+    const pathname = new URL(request.url, `http://${request.headers.host || "localhost"}`).pathname;
+    if (pathname === "/ws/party" || pathname === "/") {
+      wss.handleUpgrade(request, socket, head, (ws) => {
+        wss.emit("connection", ws, request);
+      });
+    } else {
+      socket.destroy();
+    }
+  } catch {
+    socket.destroy();
+  }
+});
 
 const partyRooms = new Map();
 
@@ -602,6 +567,6 @@ app.get("*", (_req, res) => {
   res.sendFile(path.join(__dirname, "public", "index.html"));
 });
 
-server.listen(PORT, () => {
-  console.log(`KZCORD server running on port ${PORT}`);
+server.listen(PORT, "0.0.0.0", () => {
+  console.log(`KZCORD v1.1 server listening on 0.0.0.0:${PORT}`);
 });

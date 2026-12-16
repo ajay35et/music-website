@@ -1,130 +1,98 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <script>
-      window.KZCORD_API_BASE = "https://music-website-3qz9.onrender.com";
-
-      const origFetch = window.fetch.bind(window);
-      window.fetch = (input, init) => {
-        if (typeof input === "string" && input.startsWith("/api/")) {
-          input = window.KZCORD_API_BASE + input;
-        }
-        return origFetch(input, init);
-      };
-
-      const origXhrOpen = XMLHttpRequest.prototype.open;
-      XMLHttpRequest.prototype.open = function (method, url, ...rest) {
-        if (typeof url === "string" && url.startsWith("/api/")) {
-          url = window.KZCORD_API_BASE + url;
-        }
-        return origXhrOpen.call(this, method, url, ...rest);
-      };
-
-      const origAudioSrcDesc = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, "src");
-      Object.defineProperty(HTMLMediaElement.prototype, "src", {
-        get() {
-          return origAudioSrcDesc.get.call(this);
-        },
-        set(val) {
-          if (typeof val === "string" && val.startsWith("/api/")) {
-            val = window.KZCORD_API_BASE + val;
-          }
-          return origAudioSrcDesc.set.call(this, val);
-        }
-      });
-    </script>
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <title>KZCORD — Private Music Streaming</title>
-    <meta name="description" content="KZCORD — Private ad-free music streaming web app." />
-    <meta name="theme-color" content="#0a0a0a" />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
-    <link
-      rel="icon"
-      type="image/svg+xml"
-      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230a0a0a'/%3E%3Cpath d='M5 17c2.5-6 4.5-6 7 0s4.5 6 7 0 4.5-6 7 0' fill='none' stroke='%23e11d2e' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E"
-    />
-    <link rel="stylesheet" href="/style.css" />
+    <meta name="theme-color" content="#09090b" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <title>KZCORD · Music & Listen Party</title>
+    <link rel="manifest" href="/manifest.json" />
+    <link rel="stylesheet" href="/styles.css" />
+    <style>
+      @keyframes kzFadeSlideIn {
+        from { opacity: 0; transform: translateY(8px); }
+        to { opacity: 1; transform: translateY(0); }
+      }
+      @keyframes kzPulseDot {
+        0%, 100% { transform: scale(1); opacity: 1; }
+        50% { transform: scale(1.35); opacity: 0.65; }
+      }
+      @keyframes kzEqBounce {
+        0%, 100% { height: 5px; }
+        50% { height: 18px; }
+      }
+      .kz-anim-in {
+        animation: kzFadeSlideIn 0.24s ease-out both;
+      }
+      .kz-live-dot {
+        animation: kzPulseDot 1.6s infinite ease-in-out;
+      }
+      .kz-viz-bars {
+        display: flex;
+        align-items: flex-end;
+        gap: 3px;
+        height: 20px;
+      }
+      .kz-viz-bars span {
+        display: inline-block;
+        width: 3px;
+        height: 12px;
+        border-radius: 99px;
+        background: #ff4d5e;
+        animation: kzEqBounce 0.75s infinite ease-in-out;
+      }
+      .kz-viz-bars span:nth-child(2) { animation-delay: 0.15s; }
+      .kz-viz-bars span:nth-child(3) { animation-delay: 0.3s; }
+      .kz-viz-bars span:nth-child(4) { animation-delay: 0.45s; }
+      .kz-viz-bars.paused span {
+        animation-play-state: paused;
+        height: 5px;
+      }
+      .kz-lyric-line {
+        padding: 7px 10px;
+        border-radius: 8px;
+        font-size: 15px;
+        color: rgba(255, 255, 255, 0.52);
+        cursor: pointer;
+        transition: all 0.2s ease;
+      }
+      .kz-lyric-line:hover {
+        color: rgba(255, 255, 255, 0.85);
+      }
+      .kz-lyric-line.active {
+        color: #ffffff;
+        font-size: 17px;
+        font-weight: 700;
+        background: rgba(225, 29, 46, 0.16);
+      }
+    </style>
   </head>
   <body>
-    <!-- Startup Firebase Login / Signup Popup -->
-    <div id="firebase-auth-gate" class="auth-gate hidden" role="dialog" aria-modal="true" aria-labelledby="fb-auth-title" style="z-index: 9999;">
-      <div class="auth-card">
-        <div class="brand-lockup auth-brand">
-          <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true">
-            <path d="M4 17c3-7 5-7 8 0s5 7 8 0 5-7 8 0" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" />
-          </svg>
-          <span class="brand-wordmark">KZCORD</span>
-        </div>
-        <h1 id="fb-auth-title" class="auth-heading">Sign in to KZCORD</h1>
-        <p class="auth-copy">Google ya Email se login karke apni playlists aur liked songs cloud par sync karein.</p>
-
-        <button type="button" id="fb-yt-google-btn" class="btn-primary btn-full" style="margin-bottom: 14px; display: flex; align-items: center; justify-content: center; gap: 8px;">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-            <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 14.5v-9l6 4.5-6 4.5z"/>
-          </svg>
-          <span>Continue with Google</span>
-        </button>
-
-        <div style="text-align: center; font-size: 12px; opacity: 0.6; margin: 12px 0;">OR CONTINUE WITH EMAIL</div>
-
-        <form id="fb-auth-form" class="auth-form">
-          <input id="fb-email-input" type="email" class="text-input" placeholder="Email address" autocomplete="email" required />
-          <input id="fb-password-input" type="password" class="text-input" placeholder="Password (min 6 characters)" autocomplete="current-password" required />
-          <p id="fb-auth-error" class="auth-error hidden" role="alert"></p>
-          <div style="display: flex; gap: 10px;">
-            <button type="submit" id="fb-login-btn" class="btn-secondary" style="flex: 1;">Login</button>
-            <button type="button" id="fb-signup-btn" class="btn-primary" style="flex: 1;">Sign Up</button>
-          </div>
-        </form>
-
-        <button type="button" id="fb-guest-btn" class="btn-ghost-sm" style="width: 100%; justify-content: center; margin-top: 14px; opacity: 0.75;">
-          Continue as Guest
-        </button>
-      </div>
-    </div>
-
-    <!-- Optional APP_PASSWORD Lock Screen -->
-    <div id="auth-gate" class="auth-gate hidden" role="dialog" aria-modal="true" aria-labelledby="auth-title">
-      <div class="auth-card">
-        <div class="brand-lockup auth-brand">
-          <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true">
-            <path d="M4 17c3-7 5-7 8 0s5 7 8 0 5-7 8 0" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" />
-          </svg>
-          <span class="brand-wordmark">KZCORD</span>
-        </div>
-        <h1 id="auth-title" class="auth-heading">Private access</h1>
-        <p class="auth-copy">Enter the shared password to listen on KZCORD.</p>
-        <form id="auth-form" class="auth-form">
-          <label for="auth-password-input" class="sr-only">Password</label>
-          <input id="auth-password-input" type="password" class="text-input" placeholder="Enter password" autocomplete="current-password" required />
-          <p id="auth-error" class="auth-error hidden" role="alert"></p>
-          <button type="submit" id="auth-submit-btn" class="btn-primary btn-full">Unlock</button>
-        </form>
-      </div>
-    </div>
-
-    <!-- Main Desktop & Mobile Shell -->
-    <div id="app-shell" class="app-shell hidden">
-      <aside class="sidebar" aria-label="Primary navigation">
-        <div class="sidebar-header">
-          <button type="button" id="brand-home-btn" class="brand-lockup brand-btn" aria-label="Go to Home">
-            <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true">
-              <path d="M4 17c3-7 5-7 8 0s5 7 8 0 5-7 8 0" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" />
-            </svg>
-            <span class="brand-wordmark">KZCORD</span>
+    <div id="app-shell" class="app-shell">
+      <!-- Left Sidebar -->
+      <aside id="sidebar" class="sidebar" aria-label="Primary navigation">
+        <div class="sidebar-brand">
+          <button type="button" id="brand-home-btn" class="brand-btn" aria-label="KZCORD Home">
+            <span class="brand-mark" aria-hidden="true">
+              <svg viewBox="0 0 24 24" class="icon">
+                <path d="M9 18V5l12-2v13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+                <circle cx="6" cy="18" r="3" fill="none" stroke="currentColor" stroke-width="2" />
+                <circle cx="18" cy="16" r="3" fill="none" stroke="currentColor" stroke-width="2" />
+              </svg>
+            </span>
+            <span class="brand-name">KZCORD</span>
           </button>
         </div>
 
-        <nav class="sidebar-nav" aria-label="Sections">
+        <nav class="sidebar-nav" aria-label="Main sections">
           <button type="button" class="nav-item active" data-nav="home">
             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
               <path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1v-9.5Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" />
             </svg>
             <span>Home</span>
           </button>
+
           <button type="button" class="nav-item" data-nav="search">
             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
               <circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2" />
@@ -132,6 +100,7 @@
             </svg>
             <span>Search</span>
           </button>
+
           <button type="button" class="nav-item" data-nav="liked">
             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
               <path d="M12 21s-7-4.35-9.33-8.36C.8 9.42 2.4 5.5 6.2 5.1c2.1-.22 4.05.78 5.8 2.6 1.75-1.82 3.7-2.82 5.8-2.6 3.8.4 5.4 4.32 3.53 7.54C19 16.65 12 21 12 21Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" />
@@ -145,45 +114,26 @@
 
         <div class="sidebar-playlists-header">
           <span class="sidebar-section-title">Playlists</span>
-          <button type="button" id="new-playlist-btn" class="btn-ghost-sm" aria-label="New playlist">
-            <svg class="icon-sm" viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
-            </svg>
-            <span>New playlist</span>
-          </button>
+          <div style="display:flex; align-items:center; gap:6px;">
+            <button type="button" id="import-yt-pl-open-btn" class="btn-ghost-sm" title="Import from YouTube URL" style="font-size:11.5px; padding:4px 8px;">
+              Import
+            </button>
+            <button type="button" id="new-playlist-btn" class="btn-ghost-sm" title="Create new playlist">
+              + New
+            </button>
+          </div>
         </div>
 
         <div id="sidebar-playlists" class="sidebar-playlists" role="list"></div>
-
-        <div id="sidebar-footer" class="sidebar-footer hidden">
-          <button type="button" id="lock-app-btn" class="nav-item nav-item-muted">
-            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-              <rect x="5" y="11" width="14" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="2" />
-              <path d="M8 11V7a4 4 0 0 1 8 0v4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
-            </svg>
-            <span>Lock session</span>
-          </button>
-        </div>
       </aside>
 
-      <div class="main-panel">
+      <!-- Main Column -->
+      <div class="main-column">
         <header class="topbar">
-          <div class="topbar-nav">
-            <button type="button" id="nav-back-btn" class="icon-btn" aria-label="Go back" disabled>
-              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-                <path d="m15 18-6-6 6-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
-              </svg>
-            </button>
-            <button type="button" id="nav-forward-btn" class="icon-btn" aria-label="Go forward" disabled>
-              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-                <path d="m9 18 6-6-6-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
-              </svg>
-            </button>
-          </div>
-
-          <div class="topbar-search-wrap">
-            <form id="topbar-search-form" class="search-box" role="search">
-              <svg class="search-box-icon" viewBox="0 0 24 24" aria-hidden="true">
+          <!-- Search Bar (Hidden on Home/Liked/Playlists; Shown on Search View) -->
+          <div id="topbar-search-wrap" class="search-wrap hidden" style="display: none;">
+            <form id="topbar-search-form" class="search-form" role="search">
+              <svg class="search-icon" viewBox="0 0 24 24" aria-hidden="true">
                 <circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2" />
                 <path d="m20 20-3.5-3.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
               </svg>
@@ -191,55 +141,60 @@
                 id="topbar-search-input"
                 type="search"
                 class="search-input"
-                placeholder="Search songs, albums, artists, playlists"
+                placeholder="Search songs, albums, artists, or paste YouTube playlist link..."
                 autocomplete="off"
+                spellcheck="false"
                 aria-label="Search music"
-                aria-autocomplete="list"
-                aria-controls="topbar-suggestions"
               />
               <button type="button" id="topbar-search-clear" class="search-clear hidden" aria-label="Clear search">
-                <svg class="icon-sm" viewBox="0 0 24 24" aria-hidden="true">
+                <svg viewBox="0 0 24 24" class="icon-sm">
                   <path d="M18 6 6 18M6 6l12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
                 </svg>
               </button>
             </form>
-            <div id="topbar-suggestions" class="suggestions-dropdown hidden" role="listbox" aria-label="Search suggestions"></div>
+            <div id="topbar-suggestions" class="suggestions-dropdown hidden" role="listbox"></div>
           </div>
 
-          <!-- Top-Right Listen Party + Profile Avatar / Sign In -->
-          <div style="position: relative; display: flex; align-items: center; gap: 8px; margin-left: auto; flex-shrink: 0;">
+          <!-- Right Action Controls: Sound EQ + Listen Party + Profile Avatar -->
+          <div style="margin-left: auto; display: flex; align-items: center; gap: 10px; position: relative;">
+            <button
+              type="button"
+              id="eq-open-btn"
+              class="btn-secondary"
+              style="display: inline-flex; align-items: center; gap: 6px; padding: 6px 11px; border-radius: 999px; font-size: 12.5px;"
+              title="Bass, Vocal, Crossfade & Speed"
+            >
+              <svg viewBox="0 0 24 24" style="width:15px; height:15px;" aria-hidden="true">
+                <path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+              </svg>
+              <span>Sound</span>
+            </button>
+
             <button
               type="button"
               id="party-open-btn"
-              style="display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 999px; background: #18181b; color: #ffffff; border: 1px solid rgba(255,255,255,0.16); font-size: 12.5px; font-weight: 600; cursor: pointer; white-space: nowrap;"
+              class="btn-secondary"
+              style="display: inline-flex; align-items: center; gap: 7px; padding: 6px 13px; border-radius: 999px; font-size: 12.5px; transition: all 0.2s ease;"
+              title="Listen Together Party"
             >
-              <span id="party-status-dot" style="width: 7px; height: 7px; border-radius: 50%; background: #71717a;"></span>
-              <span id="party-btn-label">Party</span>
+              <span id="party-status-dot" style="width: 8px; height: 8px; border-radius: 50%; background: #71717a;"></span>
+              <span id="party-btn-label" style="max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">Party</span>
             </button>
 
             <button
               type="button"
-              id="fb-account-btn"
-              style="display: inline-flex; align-items: center; gap: 8px; padding: 6px 14px; border-radius: 999px; background: #e11d2e; color: #ffffff; border: none; font-size: 12.5px; font-weight: 600; cursor: pointer; white-space: nowrap;"
+              id="fb-profile-btn"
+              title="Account & Sync"
+              style="display: flex; align-items: center; justify-content: center; width: 36px; height: 36px; border-radius: 50%; border: 1.5px solid rgba(255,255,255,0.18); background: #18181b; color: #fff; cursor: pointer; overflow: hidden; padding: 0; flex-shrink: 0;"
             >
-              Sign In
-            </button>
-
-            <button
-              type="button"
-              id="fb-profile-trigger"
-              class="hidden"
-              aria-label="Account and settings"
-              style="display: none; align-items: center; gap: 6px; padding: 3px; border-radius: 999px; background: #18181b; border: 1.5px solid #e11d2e; cursor: pointer;"
-            >
-              <img id="fb-profile-avatar" src="" alt="Profile" referrerpolicy="no-referrer" style="width: 32px; height: 32px; border-radius: 50%; object-fit: cover; display: none;" />
-              <span id="fb-profile-initials" style="width: 32px; height: 32px; border-radius: 50%; background: #e11d2e; color: #fff; font-weight: 700; font-size: 13px; display: inline-flex; align-items: center; justify-content: center;">U</span>
+              <img id="fb-avatar-img" alt="Profile" class="hidden" referrerpolicy="no-referrer" style="width: 100%; height: 100%; object-fit: cover;" />
+              <span id="fb-avatar-initials" style="font-size: 13px; font-weight: 700;">U</span>
             </button>
 
             <div
               id="fb-profile-menu"
-              class="hidden"
-              style="position: absolute; top: 46px; right: 0; width: 245px; background: #141417; border: 1px solid rgba(255,255,255,0.12); border-radius: 12px; padding: 12px; box-shadow: 0 12px 32px rgba(0,0,0,0.65); z-index: 9998;"
+              class="hidden kz-anim-in"
+              style="position: absolute; right: 0; top: 45px; width: 245px; background: #141417; border: 1px solid rgba(255,255,255,0.12); border-radius: 12px; padding: 12px; box-shadow: 0 12px 32px rgba(0,0,0,0.65); z-index: 9998;"
             >
               <div style="padding-bottom: 10px; border-bottom: 1px solid rgba(255,255,255,0.08); margin-bottom: 8px;">
                 <div id="fb-menu-name" style="font-weight: 700; font-size: 14px; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">User</div>
@@ -277,7 +232,7 @@
           style="background: linear-gradient(90deg, #2a0a0e, #18181b); border-bottom: 1px solid rgba(225,29,46,0.35); padding: 10px 18px; display: none; align-items: center; justify-content: space-between; gap: 12px; font-size: 13px;"
         >
           <div style="display: flex; align-items: center; gap: 10px;">
-            <span style="display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: #e11d2e; box-shadow: 0 0 8px #e11d2e;"></span>
+            <span class="kz-live-dot" style="display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: #e11d2e;"></span>
             <span><strong>Server is currently rebooting</strong> — waking up KZCORD backend...</span>
           </div>
           <span id="server-reboot-countdown" class="tabular-nums" style="background: rgba(225,29,46,0.22); color: #ff6b78; padding: 3px 10px; border-radius: 999px; font-weight: 700; font-size: 12px;">45s</span>
@@ -304,7 +259,7 @@
       </aside>
     </div>
 
-    <!-- Bottom Player Bar (Click Track Info to Open Full-Screen Player on PC & Mobile) -->
+    <!-- Bottom Player Bar -->
     <footer id="player-bar" class="player-bar hidden" aria-label="Audio player">
       <div class="mobile-mini-progress" aria-hidden="true">
         <div id="mobile-mini-progress-fill" class="mobile-mini-progress-fill"></div>
@@ -377,7 +332,12 @@
       </div>
 
       <div class="player-right">
-        <button type="button" id="player-expand-btn" class="icon-btn" aria-label="Expand full screen player" title="Full-screen player">
+        <button type="button" id="player-eq-btn" class="icon-btn" aria-label="Sound Equalizer & Crossfade" title="Bass, Vocal, Crossfade & Speed">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+          </svg>
+        </button>
+        <button type="button" id="player-expand-btn" class="icon-btn" aria-label="Expand full screen player" title="Full-screen player & Lyrics">
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
             <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
           </svg>
@@ -444,10 +404,10 @@
       </button>
     </nav>
 
-    <!-- Full-Screen Now Playing Overlay (Works on Both PC & Mobile) -->
+    <!-- Full-Screen Now Playing Overlay (With Synced Lyrics + Live Visualizer) -->
     <div
       id="mobile-full-player"
-      class="mobile-full-player hidden"
+      class="mobile-full-player hidden kz-anim-in"
       role="dialog"
       aria-modal="true"
       aria-label="Now playing"
@@ -459,15 +419,33 @@
             <path d="m6 9 6 6 6-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
           </svg>
         </button>
-        <span class="mfp-label" style="font-size: 12px; text-transform: uppercase; letter-spacing: 0.1em; opacity: 0.75; font-weight: 700;">Now Playing · KZCORD</span>
-        <button type="button" id="mfp-queue-btn" class="icon-btn" aria-label="Open queue" title="Queue">
-          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M4 6h16M4 12h10M4 18h10M18 13v6l4-3-4-3Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
-          </svg>
-        </button>
+
+        <div style="display:flex; align-items:center; gap:8px;">
+          <div id="mfp-visualizer-bars" class="kz-viz-bars paused" aria-hidden="true">
+            <span></span><span></span><span></span><span></span>
+          </div>
+          <span class="mfp-label" style="font-size: 12px; text-transform: uppercase; letter-spacing: 0.1em; opacity: 0.8; font-weight: 700;">Now Playing</span>
+        </div>
+
+        <div style="display: flex; align-items: center; gap: 6px;">
+          <button type="button" id="mfp-lyrics-toggle-btn" class="btn-ghost-sm" style="font-size:11.5px; padding:5px 9px; border-radius:999px;" title="Toggle Synced Lyrics">
+            Lyrics
+          </button>
+          <button type="button" id="mfp-eq-btn" class="icon-btn" aria-label="Sound Equalizer" title="Bass, Vocal, Crossfade & Speed">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+            </svg>
+          </button>
+          <button type="button" id="mfp-queue-btn" class="icon-btn" aria-label="Open queue" title="Queue">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M4 6h16M4 12h10M4 18h10M18 13v6l4-3-4-3Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </button>
+        </div>
       </div>
 
-      <div class="mfp-art-container" style="width: min(340px, 76vw); height: min(340px, 76vw); margin: 16px auto; display: flex; align-items: center; justify-content: center;">
+      <!-- Album Cover Art -->
+      <div id="mfp-art-container" class="mfp-art-container" style="width: min(320px, 72vw); height: min(320px, 72vw); margin: 12px auto; display: flex; align-items: center; justify-content: center;">
         <img id="mfp-art" class="mfp-art hidden" alt="Album Cover" referrerpolicy="no-referrer" style="width: 100%; height: 100%; border-radius: 18px; object-fit: cover; box-shadow: 0 20px 50px rgba(0,0,0,0.75); border: 1px solid rgba(255,255,255,0.1);" />
         <div id="mfp-art-fallback" class="art-fallback art-fallback-lg" style="width: 100%; height: 100%; border-radius: 18px;">
           <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -475,6 +453,17 @@
             <circle cx="6" cy="18" r="3" fill="none" stroke="currentColor" stroke-width="2" />
             <circle cx="18" cy="16" r="3" fill="none" stroke="currentColor" stroke-width="2" />
           </svg>
+        </div>
+      </div>
+
+      <!-- Live Synced Lyrics Box -->
+      <div
+        id="mfp-lyrics-box"
+        class="hidden"
+        style="display:none; width:100%; max-width:520px; height:min(320px, 46vh); overflow-y:auto; background:rgba(0,0,0,0.35); border:1px solid rgba(255,255,255,0.08); border-radius:16px; padding:16px; margin:12px auto; text-align:center;"
+      >
+        <div id="mfp-lyrics-content" style="display:flex; flex-direction:column; gap:6px;">
+          <p style="opacity:0.6; font-size:13.5px;">Tap Lyrics to load synced lyrics...</p>
         </div>
       </div>
 
@@ -538,9 +527,75 @@
       </div>
     </div>
 
-    <!-- Listen Party Modal (Create / Join Room) -->
+    <!-- Sound Equalizer, Quality, Crossfade & Speed Modal -->
+    <div id="eq-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="eq-modal-title" style="z-index: 9996;">
+      <div class="modal-card kz-anim-in" style="max-width: 410px;">
+        <div class="modal-header">
+          <h2 id="eq-modal-title" class="modal-title">Sound Studio · EQ & Crossfade</h2>
+          <button type="button" id="eq-close-btn" class="icon-btn" aria-label="Close equalizer">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M18 6 6 18M6 6l12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+            </svg>
+          </button>
+        </div>
+
+        <div style="display: flex; flex-direction: column; gap: 13px; margin-top: 10px;">
+          <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+            <button type="button" class="btn-ghost-sm eq-preset-btn" data-preset="flat">Flat</button>
+            <button type="button" class="btn-ghost-sm eq-preset-btn" data-preset="bass">Bass Boost</button>
+            <button type="button" class="btn-ghost-sm eq-preset-btn" data-preset="vocal">Clear Vocal</button>
+            <button type="button" class="btn-ghost-sm eq-preset-btn" data-preset="lofi">Slowed + Bass</button>
+          </div>
+
+          <div>
+            <div style="display:flex; justify-content:space-between; font-size:12.5px; margin-bottom:4px;">
+              <span>Bass (Low)</span><span id="eq-bass-val" class="tabular-nums">0 dB</span>
+            </div>
+            <input id="eq-bass-slider" type="range" min="-12" max="15" step="1" value="0" class="range-slider" style="width:100%;" />
+          </div>
+
+          <div>
+            <div style="display:flex; justify-content:space-between; font-size:12.5px; margin-bottom:4px;">
+              <span>Vocal (Mid)</span><span id="eq-vocal-val" class="tabular-nums">0 dB</span>
+            </div>
+            <input id="eq-vocal-slider" type="range" min="-12" max="12" step="1" value="0" class="range-slider" style="width:100%;" />
+          </div>
+
+          <div>
+            <div style="display:flex; justify-content:space-between; font-size:12.5px; margin-bottom:4px;">
+              <span>Treble (High)</span><span id="eq-treble-val" class="tabular-nums">0 dB</span>
+            </div>
+            <input id="eq-treble-slider" type="range" min="-12" max="12" step="1" value="0" class="range-slider" style="width:100%;" />
+          </div>
+
+          <div>
+            <div style="display:flex; justify-content:space-between; font-size:12.5px; margin-bottom:4px;">
+              <span>Smooth Crossfade</span><span id="eq-crossfade-val" class="tabular-nums">3s</span>
+            </div>
+            <input id="eq-crossfade-slider" type="range" min="0" max="8" step="1" value="3" class="range-slider" style="width:100%;" />
+          </div>
+
+          <div>
+            <div style="display:flex; justify-content:space-between; font-size:12.5px; margin-bottom:4px;">
+              <span>Playback Speed</span><span id="eq-speed-val" class="tabular-nums">1.0x</span>
+            </div>
+            <input id="eq-speed-slider" type="range" min="0.75" max="1.5" step="0.05" value="1" class="range-slider" style="width:100%;" />
+          </div>
+
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:10px;">
+            <span style="font-size:12.5px;">Audio Quality</span>
+            <select id="eq-quality-select" style="background:#18181b; color:#fff; border:1px solid rgba(255,255,255,0.16); border-radius:8px; padding:5px 10px; font-size:12.5px;">
+              <option value="high">High (Best AAC/Opus)</option>
+              <option value="saver">Data Saver (Low Bandwidth)</option>
+            </select>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Listen Party Modal (With Live Connected Members List + Solo Sync Toggle) -->
     <div id="party-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="party-modal-title" style="z-index: 9995;">
-      <div class="modal-card" style="max-width: 400px;">
+      <div class="modal-card kz-anim-in" style="max-width: 410px;">
         <div class="modal-header">
           <h2 id="party-modal-title" class="modal-title">Listen Party (Live Sync)</h2>
           <button type="button" id="party-close-btn" class="icon-btn" aria-label="Close party modal">
@@ -567,7 +622,7 @@
               type="text"
               class="text-input"
               maxlength="10"
-              placeholder="Enter Room Code (e.g. KZ-4829)"
+              placeholder="Enter Room Code (e.g. A8K4M2)"
               style="text-transform: uppercase; flex: 1;"
               required
             />
@@ -578,9 +633,24 @@
         <div id="party-active-view" class="hidden" style="display: none; flex-direction: column; gap: 12px; margin-top: 10px;">
           <div style="background: #18181b; border: 1px solid rgba(225,29,46,0.35); border-radius: 10px; padding: 12px; text-align: center;">
             <div style="font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; opacity: 0.65;">Room Code</div>
-            <div id="party-room-code-display" style="font-size: 22px; font-weight: 800; letter-spacing: 0.08em; color: #ff5c6c; margin: 4px 0;">KZ-0000</div>
-            <div id="party-role-badge" style="font-size: 12px; color: #22c55e;">Role: Host (Controlling playback)</div>
+            <div id="party-room-code-display" style="font-size: 22px; font-weight: 800; letter-spacing: 0.08em; color: #ff5c6c; margin: 4px 0;">------</div>
+            <div id="party-role-badge" style="font-size: 12px; color: #22c55e;">Connected</div>
           </div>
+
+          <div style="background:#141417; border:1px solid rgba(255,255,255,0.08); border-radius:10px; padding:10px 12px;">
+            <div style="font-size:11.5px; text-transform:uppercase; letter-spacing:0.06em; opacity:0.65; margin-bottom:6px;">
+              Connected Listeners (<span id="party-members-count">1</span>)
+            </div>
+            <div id="party-members-list" style="display:flex; flex-direction:column; gap:6px; font-size:13px;"></div>
+          </div>
+
+          <label style="display:flex; align-items:center; justify-content:space-between; background:#141417; padding:10px 12px; border-radius:10px; font-size:13px; cursor:pointer;">
+            <span>Sync playback with Party</span>
+            <input id="party-sync-toggle" type="checkbox" checked style="accent-color:#e11d2e; width:17px; height:17px;" />
+          </label>
+          <p style="font-size:11.5px; opacity:0.6; margin-top:-6px;">
+            Isse OFF karke aap party mein rehte hue bhi apna alag gaana play kar sakte hain.
+          </p>
 
           <button type="button" id="party-copy-link-btn" class="btn-secondary btn-full">
             Copy Invite Link (For Mobile / Friends)
@@ -593,8 +663,30 @@
       </div>
     </div>
 
+    <!-- YouTube Playlist Importer Modal -->
+    <div id="yt-import-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="yt-import-title" style="z-index: 9996;">
+      <div class="modal-card kz-anim-in" style="max-width: 410px;">
+        <div class="modal-header">
+          <h2 id="yt-import-title" class="modal-title">Import YouTube Playlist</h2>
+          <button type="button" id="yt-import-close-btn" class="icon-btn" aria-label="Close importer">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M18 6 6 18M6 6l12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+            </svg>
+          </button>
+        </div>
+        <form id="yt-import-form" class="modal-form" style="margin-top:10px;">
+          <p class="modal-description">Public YouTube ya YouTube Music playlist ka URL ya Playlist ID paste karein:</p>
+          <input id="yt-import-url-input" type="text" class="text-input" placeholder="https://music.youtube.com/playlist?list=PL..." required />
+          <div class="modal-actions">
+            <button type="button" id="yt-import-cancel-btn" class="btn-secondary">Cancel</button>
+            <button type="submit" id="yt-import-submit-btn" class="btn-primary">Import Playlist</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
     <div id="playlist-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-title">
-      <div class="modal-card">
+      <div class="modal-card kz-anim-in">
         <div class="modal-header">
           <h2 id="modal-title" class="modal-title">New playlist</h2>
           <button type="button" id="modal-close-btn" class="icon-btn" aria-label="Close modal">
@@ -619,8 +711,15 @@
 
     <div id="context-menu" class="context-menu hidden" role="menu"></div>
     <div id="toast-container" class="toast-container" aria-live="polite" aria-atomic="true"></div>
-    <audio id="audio-player" preload="auto"></audio>
+    <audio id="audio-player" crossorigin="anonymous" preload="auto"></audio>
 
+    <script>
+      if ("serviceWorker" in navigator) {
+        window.addEventListener("load", () => {
+          navigator.serviceWorker.register("/sw.js").catch(() => {});
+        });
+      }
+    </script>
     <script src="/yt-audio.js"></script>
     <script type="module" src="/firebase-sync.js"></script>
     <script type="module" src="/party-sync.js"></script>

@@ -13,7 +13,7 @@ let memberToken = null;
 let myMemberId = null;
 let hostMemberId = null;
 let ws = null;
-let clockOffsetMs = 0; // serverMs - clientMs
+let clockOffsetMs = 0;
 let lastAppliedPlaybackSeq = 0;
 let lastAppliedQueueSeq = 0;
 let cachedQueue = [];
@@ -57,8 +57,8 @@ function updatePartyUI() {
     if (roleBadge) {
       const isHost = myMemberId && myMemberId === hostMemberId;
       roleBadge.textContent = isHost
-        ? "Connected to BitChord Server · Host"
-        : "Connected to BitChord Server · Synced";
+        ? "Party Active · Host"
+        : "Party Active · Live Synced";
     }
   } else {
     if (statusDot) statusDot.style.background = "#71717a";
@@ -128,7 +128,7 @@ function connectWebSocket(code, token) {
         lastAppliedQueueSeq = msg.party.queueSeq || 0;
       }
       if (msg.party.playback) {
-        applyIncomingPlayback(msg.party.playback);
+        applyIncomingPlayback(msg.party.playback, true);
       }
       updatePartyUI();
       return;
@@ -153,7 +153,7 @@ function connectWebSocket(code, token) {
       if ((msg.playback.queueSeq || 0) > lastAppliedQueueSeq && ws?.readyState === 1) {
         ws.send(JSON.stringify({ type: "syncQueue" }));
       }
-      applyIncomingPlayback(msg.playback);
+      applyIncomingPlayback(msg.playback, false);
     }
   };
 
@@ -162,8 +162,9 @@ function connectWebSocket(code, token) {
   };
 }
 
-function applyIncomingPlayback(pb) {
-  if (!pb || (pb.seq || 0) <= lastAppliedPlaybackSeq) return;
+function applyIncomingPlayback(pb, forceApply = false) {
+  if (!pb) return;
+  if (!forceApply && (pb.seq || 0) <= lastAppliedPlaybackSeq) return;
   lastAppliedPlaybackSeq = pb.seq || 0;
 
   const rawTrack = pb.track || cachedQueue[pb.queueIndex || 0];
@@ -193,13 +194,15 @@ function applyIncomingPlayback(pb) {
   }
 }
 
-// Send playback mutations from KZCORD Web to BitChord server
 window.kzSendPartyControl = function (payload) {
   if (!ws || ws.readyState !== 1 || !currentCode) return;
   ws.send(JSON.stringify(payload));
 };
 
 async function createParty() {
+  if (typeof window.__kzUnlockMobileAudio === "function") {
+    window.__kzUnlockMobileAudio();
+  }
   try {
     const initialTrack = window.__kzGetCurrentTrack ? window.__kzGetCurrentTrack() : null;
     const queue = initialTrack
@@ -242,6 +245,11 @@ async function createParty() {
 }
 
 async function joinParty(rawCode) {
+  // Unlock mobile Chrome audio immediately on user's Join tap
+  if (typeof window.__kzUnlockMobileAudio === "function") {
+    window.__kzUnlockMobileAudio();
+  }
+
   const code = normalizeCode(rawCode);
   if (!code) return;
 
@@ -269,6 +277,7 @@ async function joinParty(rawCode) {
 
     connectWebSocket(currentCode, memberToken);
     updatePartyUI();
+    modal?.classList.add("hidden");
   } catch (err) {
     alert(`Party join error: ${err.message}`);
   }

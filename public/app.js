@@ -635,7 +635,92 @@
     if (mLikeBtn) mLikeBtn.disabled = false;
     updatePlayerLikeUI();
   }
+  
+// --- Mobile Lock-Screen & Bluetooth Controls (Media Session API) ---
+  function setupMediaSession(track) {
+    if (!("mediaSession" in navigator) || !track) return;
 
+    const thumb = track.thumbnail || track.thumbnailUrl || "";
+    const artwork = thumb
+      ? [
+          { src: thumb, sizes: "96x96", type: "image/jpeg" },
+          { src: thumb, sizes: "256x256", type: "image/jpeg" },
+          { src: thumb, sizes: "512x512", type: "image/jpeg" }
+        ]
+      : [];
+
+    try {
+      navigator.mediaSession.metadata = new MediaMetadata({
+        title: track.title || "KZCORD Track",
+        artist: artistNames(track),
+        album: track.album?.name || "KZCORD",
+        artwork
+      });
+
+      navigator.mediaSession.setActionHandler("play", () => {
+        if (state.engine === "yt" && ytPlayer?.playVideo) {
+          ytPlayer.playVideo();
+          syncPlayPauseIcons(true);
+          broadcastCurrentPlayPause(true);
+        } else if (audio.paused) {
+          audio.play().then(() => {
+            syncPlayPauseIcons(true);
+            broadcastCurrentPlayPause(true);
+          }).catch(() => {});
+        }
+      });
+
+      navigator.mediaSession.setActionHandler("pause", () => {
+        if (state.engine === "yt" && ytPlayer?.pauseVideo) {
+          ytPlayer.pauseVideo();
+          syncPlayPauseIcons(false);
+          broadcastCurrentPlayPause(false);
+        } else if (!audio.paused) {
+          audio.pause();
+          syncPlayPauseIcons(false);
+          broadcastCurrentPlayPause(false);
+        }
+      });
+
+      navigator.mediaSession.setActionHandler("previoustrack", () => playPrev());
+      navigator.mediaSession.setActionHandler("nexttrack", () => playNext());
+
+      navigator.mediaSession.setActionHandler("seekto", (details) => {
+        if (typeof details.seekTime !== "number") return;
+        const dur = state.engine === "yt" ? (ytPlayer?.getDuration?.() || 0) : (audio.duration || 0);
+        if (dur > 0) {
+          handleSeekInput((details.seekTime / dur) * 100);
+        }
+      });
+
+      navigator.mediaSession.setActionHandler("seekbackward", (details) => {
+        const skip = details.seekOffset || 10;
+        const cur = state.engine === "yt" ? (ytPlayer?.getCurrentTime?.() || 0) : (audio.currentTime || 0);
+        const dur = state.engine === "yt" ? (ytPlayer?.getDuration?.() || 0) : (audio.duration || 0);
+        if (dur > 0) handleSeekInput((Math.max(0, cur - skip) / dur) * 100);
+      });
+
+      navigator.mediaSession.setActionHandler("seekforward", (details) => {
+        const skip = details.seekOffset || 10;
+        const cur = state.engine === "yt" ? (ytPlayer?.getCurrentTime?.() || 0) : (audio.currentTime || 0);
+        const dur = state.engine === "yt" ? (ytPlayer?.getDuration?.() || 0) : (audio.duration || 0);
+        if (dur > 0) handleSeekInput((Math.min(dur, cur + skip) / dur) * 100);
+      });
+    } catch {}
+  }
+
+  function updateMediaSessionPosition(cur, dur) {
+    if (!("mediaSession" in navigator) || !navigator.mediaSession.setPositionState) return;
+    if (!Number.isFinite(dur) || dur <= 0) return;
+    try {
+      navigator.mediaSession.setPositionState({
+        duration: dur,
+        playbackRate: state.speed || 1,
+        position: Math.min(Math.max(0, cur || 0), dur)
+      });
+    } catch {}
+  }
+  
   function updatePlayerLikeUI() {
     const track = state.queue[state.currentIndex];
     const liked = track ? isLiked(track.id) : false;

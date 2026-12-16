@@ -1170,6 +1170,17 @@
   }
 
   function updateNowPlayingUI(track) {
+    // Bottom player bar aur mobile navigation ko unhide karein
+    const playerBar = document.getElementById("player-bar");
+    if (playerBar) {
+      playerBar.classList.remove("hidden");
+      playerBar.style.display = "";
+    }
+    const mobileNav = document.getElementById("mobile-nav");
+    if (mobileNav && window.innerWidth <= 900) {
+      mobileNav.classList.remove("hidden");
+    }
+
     const setTxt = (id, val) => {
       const el = document.getElementById(id);
       if (el) el.textContent = val;
@@ -1195,6 +1206,23 @@
       const fb = document.getElementById(id);
       if (fb && thumb) fb.classList.add("hidden");
     });
+
+    const bgUrl = thumb
+      ? `url("${thumb.replace(/"/g, '\\"')}")`
+      : "radial-gradient(circle, #e11d2e 0%, #3b0764 60%, transparent 100%)";
+    ["mfp-ambient-blob-1", "mfp-ambient-blob-2"].forEach((id) => {
+      const blob = document.getElementById(id);
+      if (blob) blob.style.backgroundImage = bgUrl;
+    });
+
+    const likeBtn = document.getElementById("player-like-btn");
+    const mLikeBtn = document.getElementById("mobile-mini-like");
+    if (likeBtn) likeBtn.disabled = false;
+    if (mLikeBtn) mLikeBtn.disabled = false;
+    updatePlayerLikeUI();
+    setupMediaSession(track);
+  }
+
 
     // Update moving faded album color ambient glow blobs behind album art
     const bgUrl = thumb

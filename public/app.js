@@ -14,6 +14,8 @@
   localStorage.removeItem("kzcord_cache_home_v3");
 
   const API_BASE = window.KZCORD_API_BASE || "https://music-website-3qz9.onrender.com";
+  const SILENT_KEEPALIVE_WAV =
+    "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
 
   let savedEq = {};
   try {
@@ -35,6 +37,7 @@
     vocalDb: typeof savedEq.vocalDb === "number" ? savedEq.vocalDb : 0,
     trebleDb: typeof savedEq.trebleDb === "number" ? savedEq.trebleDb : 0,
     crossfadeSec: typeof savedEq.crossfadeSec === "number" ? savedEq.crossfadeSec : 2,
+    volumeBoost: typeof savedEq.volumeBoost === "number" ? savedEq.volumeBoost : 1.0,
     quality: savedEq.quality || "high",
     lyricsLines: [],
     lyricsOpen: false,
@@ -48,7 +51,7 @@
   const searchClearBtn = document.getElementById("topbar-search-clear");
   const suggestionsBox = document.getElementById("topbar-suggestions");
 
-  // --- Dark / White Theme Switcher ---
+  // --- Dark / Light Mode Switcher ---
   function applyTheme(mode) {
     const isLight = mode === "light";
     document.body.classList.toggle("kz-light-theme", isLight);
@@ -82,11 +85,13 @@
     }
   }
 
-  // --- Web Audio API Equalizer (Bass, Vocal, Treble) + Fixed Normal Speed ---
+  // --- Web Audio API Equalizer + 200% Volume Booster + Anti-Clipping Limiter ---
   let audioCtx = null;
   let bassFilter = null;
   let vocalFilter = null;
   let trebleFilter = null;
+  let gainNode = null;
+  let limiterNode = null;
   let eqConnected = false;
 
   function initWebAudioEq() {
@@ -113,12 +118,57 @@
       trebleFilter.frequency.value = 6500;
       trebleFilter.gain.value = state.trebleDb;
 
+      // GainNode amplifies volume up to 200% (2.0x)
+      gainNode = audioCtx.createGain();
+      gainNode.gain.value = state.volumeBoost;
+
+      // DynamicsCompressor prevents speaker distortion/clipping at 200% boost
+      limiterNode = audioCtx.createDynamicsCompressor();
+      limiterNode.threshold.value = -3.0;
+      limiterNode.knee.value = 6.0;
+      limiterNode.ratio.value = 12.0;
+      limiterNode.attack.value = 0.003;
+      limiterNode.release.value = 0.15;
+
       source.connect(bassFilter);
       bassFilter.connect(vocalFilter);
       vocalFilter.connect(trebleFilter);
-      trebleFilter.connect(audioCtx.destination);
+      trebleFilter.connect(gainNode);
+      gainNode.connect(limiterNode);
+      limiterNode.connect(audioCtx.destination);
       eqConnected = true;
     } catch {}
+  }
+
+  function setMasterVolumeBoost(val) {
+    const clamped = Math.max(0, Math.min(2, Number(val) || 0));
+    state.volumeBoost = clamped;
+    initWebAudioEq();
+    if (audioCtx && audioCtx.state === "suspended") {
+      audioCtx.resume().catch(() => {});
+    }
+
+    if (clamped <= 1) {
+      audio.volume = clamped;
+      if (gainNode) gainNode.gain.value = 1.0;
+    } else {
+      audio.volume = 1.0;
+      if (gainNode) gainNode.gain.value = clamped;
+    }
+
+    if (ytPlayer?.setVolume) {
+      try {
+        ytPlayer.setVolume(Math.min(100, Math.round(clamped * 100)));
+      } catch {}
+    }
+
+    const pctText = `${Math.round(clamped * 100)}%`;
+    const lbl = document.getElementById("eq-vol-boost-val");
+    if (lbl) lbl.textContent = pctText;
+    const eqSlider = document.getElementById("eq-vol-boost-slider");
+    if (eqSlider) eqSlider.value = String(clamped);
+    const barSlider = document.getElementById("player-volume");
+    if (barSlider) barSlider.value = String(clamped);
   }
 
   function applyEqAndSpeed() {
@@ -134,11 +184,19 @@
       audio.playbackRate = state.speed;
     }
     if (ytPlayer?.setPlaybackRate) {
-      try { ytPlayer.setPlaybackRate(state.speed); } catch {}
+      try {
+        ytPlayer.setPlaybackRate(state.speed);
+      } catch {}
     }
 
-    const setTxt = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
-    const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = String(v); };
+    const setTxt = (id, v) => {
+      const el = document.getElementById(id);
+      if (el) el.textContent = v;
+    };
+    const setVal = (id, v) => {
+      const el = document.getElementById(id);
+      if (el) el.value = String(v);
+    };
 
     setTxt("eq-bass-val", `${state.bassDb > 0 ? "+" : ""}${state.bassDb} dB`);
     setTxt("eq-vocal-val", `${state.vocalDb > 0 ? "+" : ""}${state.vocalDb} dB`);
@@ -152,12 +210,27 @@
     setVal("eq-speed-slider", state.speed);
     const qSel = document.getElementById("eq-quality-select");
     if (qSel) qSel.value = state.quality;
+
+    setMasterVolumeBoost(state.volumeBoost);
   }
 
   const eqModal = document.getElementById("eq-modal");
-  document.getElementById("eq-open-btn")?.addEventListener("click", () => { applyEqAndSpeed(); eqModal?.classList.remove("hidden"); });
-  document.getElementById("player-eq-btn")?.addEventListener("click", () => { applyEqAndSpeed(); eqModal?.classList.remove("hidden"); });
-  document.getElementById("mfp-eq-btn")?.addEventListener("click", () => { applyEqAndSpeed(); eqModal?.classList.remove("hidden"); });
+  document.getElementById("eq-open-btn")?.addEventListener("click", () => {
+    document.getElementById("fb-profile-menu")?.classList.add("hidden");
+    applyEqAndSpeed();
+    eqModal?.classList.remove("hidden");
+  });
+  document.getElementById("party-open-btn")?.addEventListener("click", () => {
+    document.getElementById("fb-profile-menu")?.classList.add("hidden");
+  });
+  document.getElementById("player-eq-btn")?.addEventListener("click", () => {
+    applyEqAndSpeed();
+    eqModal?.classList.remove("hidden");
+  });
+  document.getElementById("mfp-eq-btn")?.addEventListener("click", () => {
+    applyEqAndSpeed();
+    eqModal?.classList.remove("hidden");
+  });
   document.getElementById("eq-close-btn")?.addEventListener("click", () => eqModal?.classList.add("hidden"));
 
   document.getElementById("eq-bass-slider")?.addEventListener("input", (e) => {
@@ -183,10 +256,15 @@
     state.speed = Number(e.target.value);
     applyEqAndSpeed();
   });
+  document.getElementById("eq-vol-boost-slider")?.addEventListener("input", (e) => {
+    setMasterVolumeBoost(e.target.value);
+  });
   document.getElementById("eq-quality-select")?.addEventListener("change", (e) => {
     state.quality = e.target.value;
     if (ytPlayer?.setPlaybackQuality) {
-      try { ytPlayer.setPlaybackQuality(state.quality === "saver" ? "small" : "default"); } catch {}
+      try {
+        ytPlayer.setPlaybackQuality(state.quality === "saver" ? "small" : "default");
+      } catch {}
     }
   });
 
@@ -195,13 +273,25 @@
       initWebAudioEq();
       const p = btn.dataset.preset;
       if (p === "default" || p === "flat") {
-        state.bassDb = 0; state.vocalDb = 0; state.trebleDb = 0; state.speed = 1.0;
+        state.bassDb = 0;
+        state.vocalDb = 0;
+        state.trebleDb = 0;
+        state.speed = 1.0;
       } else if (p === "bass") {
-        state.bassDb = 8; state.vocalDb = 0; state.trebleDb = 2; state.speed = 1.0;
+        state.bassDb = 8;
+        state.vocalDb = 0;
+        state.trebleDb = 2;
+        state.speed = 1.0;
       } else if (p === "vocal") {
-        state.bassDb = -2; state.vocalDb = 7; state.trebleDb = 3; state.speed = 1.0;
+        state.bassDb = -2;
+        state.vocalDb = 7;
+        state.trebleDb = 3;
+        state.speed = 1.0;
       } else if (p === "lofi") {
-        state.bassDb = 7; state.vocalDb = 1; state.trebleDb = -3; state.speed = 0.88;
+        state.bassDb = 7;
+        state.vocalDb = 1;
+        state.trebleDb = -3;
+        state.speed = 0.88;
       }
       applyEqAndSpeed();
     });
@@ -213,10 +303,11 @@
     state.trebleDb = 0;
     state.crossfadeSec = 2;
     state.speed = 1.0;
+    state.volumeBoost = 1.0;
     state.quality = "high";
     applyEqAndSpeed();
     localStorage.removeItem(STORAGE_KEYS.eqSettings);
-    showToast("Sound settings reset to Default (1.0x)");
+    showToast("Sound settings reset to Default (100%, 1.0x)");
   });
 
   document.getElementById("eq-save-btn")?.addEventListener("click", () => {
@@ -228,6 +319,7 @@
         trebleDb: state.trebleDb,
         crossfadeSec: state.crossfadeSec,
         speed: state.speed,
+        volumeBoost: state.volumeBoost,
         quality: state.quality
       })
     );
@@ -252,7 +344,10 @@
       return showToast("Valid YouTube playlist URL ya ID paste karein");
     }
     const submitBtn = document.getElementById("yt-import-submit-btn");
-    if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = "Importing..."; }
+    if (submitBtn) {
+      submitBtn.disabled = true;
+      submitBtn.textContent = "Importing...";
+    }
     try {
       const res = await fetchWithServerMonitor(`${API_BASE}/api/playlist/${encodeURIComponent(match[1])}`);
       const data = await res.json();
@@ -272,7 +367,10 @@
     } catch (err) {
       showToast(`Import failed: ${err.message}`);
     } finally {
-      if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = "Import Playlist"; }
+      if (submitBtn) {
+        submitBtn.disabled = false;
+        submitBtn.textContent = "Import Playlist";
+      }
     }
   });
 
@@ -317,7 +415,7 @@
           .join("");
         contentEl.querySelectorAll("[data-time]").forEach((el) => {
           el.onclick = () => {
-            const dur = state.engine === "yt" ? (ytPlayer?.getDuration?.() || 0) : (audio.duration || 0);
+            const dur = state.engine === "yt" ? ytPlayer?.getDuration?.() || 0 : audio.duration || 0;
             if (dur > 0) handleSeekInput((Number(el.dataset.time) / dur) * 100);
           };
         });
@@ -474,6 +572,7 @@
   let ytReadyPromise = null;
   let ytProgressTimer = null;
   let trackTransitionLock = false;
+  let userIntentPlaying = false;
 
   function ensureYtPlayer() {
     if (ytReadyPromise) return ytReadyPromise;
@@ -482,7 +581,8 @@
       if (!holder) {
         holder = document.createElement("div");
         holder.id = "kzcord-yt-hidden-host";
-        holder.style.cssText = "position:fixed;width:1px;height:1px;opacity:0.01;pointer-events:none;bottom:0;right:0;z-index:-1;";
+        holder.style.cssText =
+          "position:fixed;width:1px;height:1px;opacity:0.01;pointer-events:none;bottom:0;right:0;z-index:-1;";
         const inner = document.createElement("div");
         inner.id = "kzcord-yt-iframe-target";
         holder.appendChild(inner);
@@ -505,7 +605,7 @@
           },
           events: {
             onReady: () => {
-              const vol = Math.round(Number(document.getElementById("player-volume")?.value || 0.85) * 100);
+              const vol = Math.min(100, Math.round((state.volumeBoost || 0.85) * 100));
               ytPlayer.setVolume(vol);
               resolve(ytPlayer);
             },
@@ -514,6 +614,7 @@
               if (ev.data === window.YT.PlayerState.PLAYING) {
                 trackTransitionLock = false;
                 syncPlayPauseIcons(true);
+                setupMediaSession(state.queue[state.currentIndex]);
                 hideMobileUnmuteBar();
                 startYtTicker();
               } else if (ev.data === window.YT.PlayerState.PAUSED) {
@@ -563,15 +664,16 @@
       const cur = ytPlayer.getCurrentTime() || 0;
       const dur = ytPlayer.getDuration() || 0;
       updateProgressUI(cur, dur);
-      if (dur > 5 && dur - cur <= 10) {
+      if (dur > 10 && dur - cur <= 15) {
         prefetchRecommendedTracks(state.queue[state.currentIndex]);
       }
-      if (dur > 5 && dur - cur <= 0.35 && !trackTransitionLock) {
+      // Trigger next track 1.2s before outro end to eliminate 10s end-screen gap
+      if (dur > 8 && dur - cur <= 1.2 && !trackTransitionLock) {
         trackTransitionLock = true;
         stopYtTicker();
         handleTrackEnded();
       }
-    }, 300);
+    }, 250);
   }
 
   function stopYtTicker() {
@@ -583,12 +685,24 @@
 
   async function playViaYtFallback(videoId, startSec = 0) {
     state.engine = "yt";
-    audio.pause();
-    audio.removeAttribute("src");
+    userIntentPlaying = true;
+
+    // Keep <audio> alive with silent loop so OS Media Notification Bar & background tab never sleep
+    try {
+      audio.onerror = null;
+      audio.onended = null;
+      audio.loop = true;
+      audio.volume = 0.01;
+      audio.src = SILENT_KEEPALIVE_WAV;
+      audio.play().catch(() => {});
+    } catch {}
+
     const player = await ensureYtPlayer();
     player.unMute?.();
     if (player.setPlaybackRate) {
-      try { player.setPlaybackRate(state.speed); } catch {}
+      try {
+        player.setPlaybackRate(state.speed);
+      } catch {}
     }
     player.loadVideoById({
       videoId,
@@ -597,9 +711,10 @@
     });
     player.playVideo();
     syncPlayPauseIcons(true);
+    setupMediaSession(state.queue[state.currentIndex]);
   }
 
-  // --- Mobile Lock-Screen & Bluetooth Controls (Media Session API) ---
+  // --- Mobile Notification Bar & Lock-Screen Controls (Play, Pause, Next, Prev) ---
   function setupMediaSession(track) {
     if (!("mediaSession" in navigator) || !track) return;
     const thumb = track.thumbnail || track.thumbnailUrl || "";
@@ -615,26 +730,35 @@
       navigator.mediaSession.metadata = new MediaMetadata({
         title: track.title || "KZCORD Track",
         artist: artistNames(track),
-        album: track.album?.name || "KZCORD",
+        album: track.album?.name || "KZCORD Music",
         artwork
       });
 
+      navigator.mediaSession.playbackState = "playing";
+
       navigator.mediaSession.setActionHandler("play", () => {
+        userIntentPlaying = true;
         if (state.engine === "yt" && ytPlayer?.playVideo) {
+          audio.play().catch(() => {});
           ytPlayer.playVideo();
           syncPlayPauseIcons(true);
           broadcastCurrentPlayPause(true);
         } else if (audio.paused) {
-          audio.play().then(() => {
-            syncPlayPauseIcons(true);
-            broadcastCurrentPlayPause(true);
-          }).catch(() => {});
+          audio
+            .play()
+            .then(() => {
+              syncPlayPauseIcons(true);
+              broadcastCurrentPlayPause(true);
+            })
+            .catch(() => {});
         }
       });
 
       navigator.mediaSession.setActionHandler("pause", () => {
+        userIntentPlaying = false;
         if (state.engine === "yt" && ytPlayer?.pauseVideo) {
           ytPlayer.pauseVideo();
+          audio.pause();
           syncPlayPauseIcons(false);
           broadcastCurrentPlayPause(false);
         } else if (!audio.paused) {
@@ -644,12 +768,25 @@
         }
       });
 
+      navigator.mediaSession.setActionHandler("stop", () => {
+        userIntentPlaying = false;
+        audio.pause();
+        if (ytPlayer?.pauseVideo) ytPlayer.pauseVideo();
+        syncPlayPauseIcons(false);
+      });
+
+      // Clear seekbackward/seekforward so Android Notification Bar displays Next & Previous buttons
+      try {
+        navigator.mediaSession.setActionHandler("seekbackward", null);
+        navigator.mediaSession.setActionHandler("seekforward", null);
+      } catch {}
+
       navigator.mediaSession.setActionHandler("previoustrack", () => playPrev());
       navigator.mediaSession.setActionHandler("nexttrack", () => playNext());
 
       navigator.mediaSession.setActionHandler("seekto", (details) => {
         if (typeof details.seekTime !== "number") return;
-        const dur = state.engine === "yt" ? (ytPlayer?.getDuration?.() || 0) : (audio.duration || 0);
+        const dur = state.engine === "yt" ? ytPlayer?.getDuration?.() || 0 : audio.duration || 0;
         if (dur > 0) handleSeekInput((details.seekTime / dur) * 100);
       });
     } catch {}
@@ -932,6 +1069,7 @@
     if (!track) return;
 
     trackTransitionLock = false;
+    userIntentPlaying = autoStart;
     state.recentSongs = [track, ...state.recentSongs.filter((s) => s.id !== track.id)].slice(0, 40);
     saveState();
     persistCurrentPlaybackSession(startSec);
@@ -958,7 +1096,9 @@
 
     stopYtTicker();
     if (ytPlayer?.stopVideo) {
-      try { ytPlayer.stopVideo(); } catch {}
+      try {
+        ytPlayer.stopVideo();
+      } catch {}
     }
 
     state.engine = "html5";
@@ -973,8 +1113,15 @@
       }
     };
 
-    const targetVol = Number(document.getElementById("player-volume")?.value || 0.85);
+    const targetVol = Math.min(1, state.volumeBoost || 0.85);
+    audio.loop = false;
     audio.onerror = triggerFallback;
+    audio.onended = () => {
+      if (state.engine === "html5" && !trackTransitionLock) {
+        trackTransitionLock = true;
+        handleTrackEnded();
+      }
+    };
     audio.pause();
     audio.defaultPlaybackRate = state.speed;
     audio.playbackRate = state.speed;
@@ -990,22 +1137,20 @@
       return;
     }
 
-    if (state.crossfadeSec > 0) {
-      audio.volume = 0.08;
-    } else {
-      audio.volume = targetVol;
-    }
+    audio.volume = state.crossfadeSec > 0 ? 0.08 : targetVol;
 
+    // Give HTML5 <audio> stream 4.5s to start so mobile background & lock-screen playback works
     const fastStartGuard = setTimeout(() => {
       if (state.engine === "html5" && audio.paused && !switchedToFallback) {
         triggerFallback();
       }
-    }, 3000);
+    }, 4500);
 
     try {
       await audio.play();
       clearTimeout(fastStartGuard);
       syncPlayPauseIcons(true);
+      setupMediaSession(track);
       hideMobileUnmuteBar();
       if (state.crossfadeSec > 0) {
         const steps = 10;
@@ -1051,6 +1196,15 @@
       if (fb && thumb) fb.classList.add("hidden");
     });
 
+    // Update moving faded album color ambient glow blobs behind album art
+    const bgUrl = thumb
+      ? `url("${thumb.replace(/"/g, '\\"')}")`
+      : "radial-gradient(circle, #e11d2e 0%, #3b0764 60%, transparent 100%)";
+    ["mfp-ambient-blob-1", "mfp-ambient-blob-2"].forEach((id) => {
+      const blob = document.getElementById(id);
+      if (blob) blob.style.backgroundImage = bgUrl;
+    });
+
     const likeBtn = document.getElementById("player-like-btn");
     const mLikeBtn = document.getElementById("mobile-mini-like");
     if (likeBtn) likeBtn.disabled = false;
@@ -1084,6 +1238,11 @@
     const viz = document.getElementById("mfp-visualizer-bars");
     if (viz) viz.classList.toggle("paused", !isPlaying);
 
+    ["mfp-ambient-blob-1", "mfp-ambient-blob-2"].forEach((id) => {
+      const blob = document.getElementById(id);
+      if (blob) blob.classList.toggle("paused", !isPlaying);
+    });
+
     if ("mediaSession" in navigator) {
       navigator.mediaSession.playbackState = isPlaying ? "playing" : "paused";
     }
@@ -1091,8 +1250,14 @@
 
   function updateProgressUI(cur, dur) {
     const pct = dur ? (cur / dur) * 100 : 0;
-    const setTxt = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val; };
-    const setVal = (id, val) => { const el = document.getElementById(id); if (el) el.value = String(val); };
+    const setTxt = (id, val) => {
+      const el = document.getElementById(id);
+      if (el) el.textContent = val;
+    };
+    const setVal = (id, val) => {
+      const el = document.getElementById(id);
+      if (el) el.value = String(val);
+    };
 
     setTxt("player-current-time", formatTime(cur));
     setTxt("player-duration", formatTime(dur));
@@ -1457,6 +1622,7 @@
     }
   }
 
+  // --- Playlist View with 3-Line Menu + Delete Confirmation Modal ---
   function renderUserPlaylistView(playlistId) {
     state.view = "playlist";
     setSearchBarVisible(false);
@@ -1465,18 +1631,60 @@
 
     viewRoot.innerHTML = `
       <div class="kz-anim-in" style="padding:16px 20px;">
-        <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; margin-bottom:14px;">
-          <h2>${escapeHtml(pl.name)} (${pl.tracks.length})</h2>
-          <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-            <button type="button" id="share-yt-pl-btn" class="btn-primary" style="font-size:12.5px; padding:7px 14px;">
-              Share on YouTube
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:16px; position:relative;">
+          <div>
+            <h2 style="margin-bottom:3px;">${escapeHtml(pl.name)}</h2>
+            <p style="font-size:12.5px; opacity:0.65;">${pl.tracks.length} songs</p>
+          </div>
+
+          <div style="position:relative;">
+            <button
+              type="button"
+              id="pl-3line-menu-btn"
+              class="btn-secondary"
+              aria-label="Playlist options"
+              title="Playlist Settings"
+              style="padding:8px 11px; border-radius:10px; display:inline-flex; align-items:center; justify-content:center;"
+            >
+              <svg viewBox="0 0 24 24" style="width:18px; height:18px;" aria-hidden="true">
+                <path d="M4 6h16M4 12h16M4 18h16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+              </svg>
             </button>
-            <button type="button" id="open-yt-pl-btn" class="btn-secondary" style="font-size:12.5px; padding:7px 14px;">
-              Open in YT
-            </button>
-            <button type="button" id="delete-pl-btn" class="btn-ghost-sm" style="color:#e11d2e;">Delete</button>
+
+            <div
+              id="pl-3line-dropdown"
+              class="hidden kz-anim-in"
+              style="position:absolute; right:0; top:42px; width:205px; background:#141417; border:1px solid rgba(255,255,255,0.12); border-radius:12px; padding:6px; box-shadow:0 14px 34px rgba(0,0,0,0.68); z-index:90;"
+            >
+              <button
+                type="button"
+                id="share-yt-pl-btn"
+                style="width:100%; text-align:left; background:transparent; border:none; color:#fff; padding:9px 11px; border-radius:8px; font-size:13px; cursor:pointer; display:flex; align-items:center; gap:9px;"
+              >
+                <span>Share on YouTube</span>
+              </button>
+
+              <button
+                type="button"
+                id="open-yt-pl-btn"
+                style="width:100%; text-align:left; background:transparent; border:none; color:#fff; padding:9px 11px; border-radius:8px; font-size:13px; cursor:pointer; display:flex; align-items:center; gap:9px;"
+              >
+                <span>Open in YouTube</span>
+              </button>
+
+              <div style="height:1px; background:rgba(255,255,255,0.08); margin:5px 0;"></div>
+
+              <button
+                type="button"
+                id="delete-pl-btn"
+                style="width:100%; text-align:left; background:rgba(225,29,46,0.12); border:none; color:#ff4d5e; font-weight:600; padding:9px 11px; border-radius:8px; font-size:13px; cursor:pointer; display:flex; align-items:center; gap:9px;"
+              >
+                <span>Delete Playlist</span>
+              </button>
+            </div>
           </div>
         </div>
+
         <div id="user-pl-tracks">
           ${
             pl.tracks.length
@@ -1485,9 +1693,39 @@
           }
         </div>
       </div>
+
+      <div id="pl-delete-confirm-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" style="z-index:9997;">
+        <div class="modal-card kz-anim-in" style="max-width:360px;">
+          <div class="modal-header">
+            <h2 class="modal-title">Delete Playlist?</h2>
+          </div>
+          <p style="font-size:13.5px; opacity:0.8; margin:12px 0 18px 0; line-height:1.45;">
+            Kya aap sach mein <strong>"${escapeHtml(pl.name)}"</strong> ko delete karna chahte hain? Ye wapas nahi aayegi.
+          </p>
+          <div style="display:flex; justify-content:flex-end; gap:8px;">
+            <button type="button" id="pl-del-cancel-btn" class="btn-secondary">Cancel</button>
+            <button type="button" id="pl-del-confirm-btn" class="btn-primary">Yes, Delete</button>
+          </div>
+        </div>
+      </div>
     `;
 
+    const menuBtn = document.getElementById("pl-3line-menu-btn");
+    const dropdown = document.getElementById("pl-3line-dropdown");
+
+    menuBtn.onclick = (e) => {
+      e.stopPropagation();
+      dropdown.classList.toggle("hidden");
+    };
+
+    document.addEventListener("click", (e) => {
+      if (!e.target.closest("#pl-3line-dropdown") && !e.target.closest("#pl-3line-menu-btn")) {
+        dropdown?.classList.add("hidden");
+      }
+    });
+
     document.getElementById("share-yt-pl-btn").onclick = async () => {
+      dropdown.classList.add("hidden");
       const ytUrl = buildYouTubeShareUrl(pl);
       if (!ytUrl) return showToast("Playlist khali hai, pehle gaane add karein");
 
@@ -1503,19 +1741,31 @@
       }
 
       await navigator.clipboard.writeText(ytUrl);
-      showToast("YouTube Playlist link copied! Ab kahin bhi paste karke share karein.");
+      showToast("YouTube Playlist link copied! Ab kahin bhi share karein.");
     };
 
     document.getElementById("open-yt-pl-btn").onclick = () => {
+      dropdown.classList.add("hidden");
       const ytUrl = buildYouTubeShareUrl(pl);
       if (!ytUrl) return showToast("Playlist khali hai");
       window.open(ytUrl, "_blank", "noopener,noreferrer");
     };
 
+    const delModal = document.getElementById("pl-delete-confirm-modal");
     document.getElementById("delete-pl-btn").onclick = () => {
+      dropdown.classList.add("hidden");
+      delModal.classList.remove("hidden");
+    };
+
+    document.getElementById("pl-del-cancel-btn").onclick = () => {
+      delModal.classList.add("hidden");
+    };
+
+    document.getElementById("pl-del-confirm-btn").onclick = () => {
+      delModal.classList.add("hidden");
       state.playlists = state.playlists.filter((p) => p.id !== pl.id);
       saveState();
-      showToast("Playlist deleted");
+      showToast(`Deleted "${pl.name}"`);
       renderHomeView();
     };
 
@@ -1602,10 +1852,14 @@
     if (state.engine === "yt" && ytPlayer?.getPlayerState) {
       const st = ytPlayer.getPlayerState();
       if (st === window.YT.PlayerState.PLAYING) {
+        userIntentPlaying = false;
         ytPlayer.pauseVideo();
+        audio.pause();
         syncPlayPauseIcons(false);
         broadcastCurrentPlayPause(false);
       } else {
+        userIntentPlaying = true;
+        audio.play().catch(() => {});
         ytPlayer.playVideo();
         syncPlayPauseIcons(true);
         broadcastCurrentPlayPause(true);
@@ -1618,11 +1872,16 @@
     }
     if (!audio.src) return;
     if (audio.paused) {
-      audio.play().then(() => {
-        syncPlayPauseIcons(true);
-        broadcastCurrentPlayPause(true);
-      }).catch(() => {});
+      userIntentPlaying = true;
+      audio
+        .play()
+        .then(() => {
+          syncPlayPauseIcons(true);
+          broadcastCurrentPlayPause(true);
+        })
+        .catch(() => {});
     } else {
+      userIntentPlaying = false;
       audio.pause();
       syncPlayPauseIcons(false);
       broadcastCurrentPlayPause(false);
@@ -1631,9 +1890,7 @@
 
   function broadcastCurrentPlayPause(isPlaying) {
     if (isApplyingRemotePartySync || typeof window.kzSendPartyControl !== "function") return;
-    const posMs = Math.floor(
-      (state.engine === "yt" ? ytPlayer?.getCurrentTime?.() || 0 : audio.currentTime || 0) * 1000
-    );
+    const posMs = Math.floor((state.engine === "yt" ? ytPlayer?.getCurrentTime?.() || 0 : audio.currentTime || 0) * 1000);
     window.kzSendPartyControl({
       action: isPlaying ? "play" : "pause",
       positionMs: posMs
@@ -1644,7 +1901,7 @@
   document.getElementById("mobile-mini-play").onclick = togglePlay;
   document.getElementById("mfp-play-btn").onclick = togglePlay;
 
-  // --- Endless Taste-Based Recommendation Radio (Never Loops Finished Playlist) ---
+  // --- Endless Taste-Based Recommendation Radio (Instant Local Fallback + Prefetched API) ---
   async function playRecommendedNextTrack(lastTrack) {
     if (state.prefetchedNextTracks.length) {
       const nextTrack = state.prefetchedNextTracks.shift();
@@ -1655,8 +1912,20 @@
       return;
     }
 
+    const localPool = [...state.likedSongs, ...state.recentSongs].filter(
+      (s) => s && s.id && s.id !== lastTrack?.id
+    );
+    if (localPool.length) {
+      const randomLocal = localPool[Math.floor(Math.random() * localPool.length)];
+      state.queue.push(randomLocal);
+      state.currentIndex = state.queue.length - 1;
+      showToast(`Up Next: ${randomLocal.title}`);
+      await playCurrentTrack(0, true);
+      prefetchRecommendedTracks(randomLocal);
+      return;
+    }
+
     if (!lastTrack) return;
-    showToast("Finding recommended songs for your taste...");
     await prefetchRecommendedTracks(lastTrack);
     if (state.prefetchedNextTracks.length) {
       const nextTrack = state.prefetchedNextTracks.shift();
@@ -1734,19 +2003,17 @@
     document.getElementById("player-repeat-btn")?.click();
   });
 
-  audio.onended = () => {
-    if (!trackTransitionLock) {
-      trackTransitionLock = true;
-      handleTrackEnded();
-    }
-  };
   audio.ontimeupdate = () => {
     if (state.engine !== "html5") return;
     const cur = audio.currentTime || 0;
     const dur = audio.duration || 0;
     updateProgressUI(cur, dur);
-    if (dur > 5 && dur - cur <= 10) {
+    if (dur > 10 && dur - cur <= 15) {
       prefetchRecommendedTracks(state.queue[state.currentIndex]);
+    }
+    if (dur > 8 && dur - cur <= 1.2 && !trackTransitionLock) {
+      trackTransitionLock = true;
+      handleTrackEnded();
     }
   };
 
@@ -1771,11 +2038,9 @@
   document.getElementById("mfp-seek").oninput = (e) => handleSeekInput(Number(e.target.value));
 
   const volSlider = document.getElementById("player-volume");
-  volSlider.oninput = () => {
-    const v = Number(volSlider.value);
-    audio.volume = v;
-    if (ytPlayer?.setVolume) ytPlayer.setVolume(Math.round(v * 100));
-  };
+  if (volSlider) {
+    volSlider.oninput = () => setMasterVolumeBoost(volSlider.value);
+  }
 
   ["player-like-btn", "mobile-mini-like", "mfp-like-btn"].forEach((id) => {
     const btn = document.getElementById(id);
@@ -1817,7 +2082,7 @@
     initWebAudioEq();
     try {
       audio.muted = false;
-      audio.volume = Number(document.getElementById("player-volume")?.value || 0.85);
+      setMasterVolumeBoost(state.volumeBoost);
       const p = audio.play();
       if (p && typeof p.then === "function") {
         p.then(() => {
@@ -1828,7 +2093,7 @@
     ensureYtPlayer().then((player) => {
       try {
         player.unMute();
-        player.setVolume(Math.round(Number(document.getElementById("player-volume")?.value || 0.85) * 100));
+        player.setVolume(Math.min(100, Math.round(state.volumeBoost * 100)));
       } catch {}
     });
   };
@@ -1858,6 +2123,7 @@
       }
 
       if (partyData.isPlaying) {
+        userIntentPlaying = true;
         if (state.engine === "yt" && ytPlayer?.playVideo) {
           ytPlayer.unMute?.();
           ytPlayer.playVideo();
@@ -1883,6 +2149,7 @@
             });
         }
       } else {
+        userIntentPlaying = false;
         if (state.engine === "yt" && ytPlayer?.pauseVideo) ytPlayer.pauseVideo();
         else audio.pause();
         syncPlayPauseIcons(false);
@@ -1890,7 +2157,7 @@
       }
 
       if (typeof partyData.positionSec === "number") {
-        const curPos = state.engine === "yt" ? (ytPlayer?.getCurrentTime?.() || 0) : audio.currentTime;
+        const curPos = state.engine === "yt" ? ytPlayer?.getCurrentTime?.() || 0 : audio.currentTime;
         if (Math.abs(curPos - partyData.positionSec) > 2.5) {
           if (state.engine === "yt" && ytPlayer?.seekTo) ytPlayer.seekTo(partyData.positionSec, true);
           else audio.currentTime = partyData.positionSec;
@@ -1902,6 +2169,23 @@
       }, 300);
     }
   };
+
+  // --- Keep Mobile Background Audio Playing When Minimized / Locked ---
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden && userIntentPlaying) {
+      if (audioCtx && audioCtx.state === "suspended") {
+        audioCtx.resume().catch(() => {});
+      }
+      if (state.engine === "html5" && audio.paused) {
+        audio.play().catch(() => {});
+      } else if (state.engine === "yt" && ytPlayer?.playVideo) {
+        try {
+          audio.play().catch(() => {});
+          ytPlayer.playVideo();
+        } catch {}
+      }
+    }
+  });
 
   // --- Restore Last Played Song on Revisit ---
   function restoreLastSessionOnLoad() {
@@ -1922,7 +2206,11 @@
     } catch {}
   }
 
+  // Keep Render backend awake every 10 minutes while site is open
   fetchWithServerMonitor(`${API_BASE}/api/health`).catch(() => {});
+  setInterval(() => {
+    fetch(`${API_BASE}/api/health`).catch(() => {});
+  }, 10 * 60 * 1000);
 
   applyEqAndSpeed();
   ensureYtPlayer();

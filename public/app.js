@@ -687,7 +687,6 @@
     state.engine = "yt";
     userIntentPlaying = true;
 
-    // Keep <audio> alive with silent loop so OS Media Notification Bar & background tab never sleep
     try {
       audio.onerror = null;
       audio.onended = null;
@@ -699,11 +698,13 @@
 
     const player = await ensureYtPlayer();
     player.unMute?.();
+    player.setVolume?.(Math.min(100, Math.round((state.volumeBoost || 1.0) * 100)));
     if (player.setPlaybackRate) {
       try {
         player.setPlaybackRate(state.speed);
       } catch {}
     }
+
     player.loadVideoById({
       videoId,
       startSeconds: Math.max(0, startSec),
@@ -712,356 +713,17 @@
     player.playVideo();
     syncPlayPauseIcons(true);
     setupMediaSession(state.queue[state.currentIndex]);
-  }
 
-  // --- Mobile Notification Bar & Lock-Screen Controls (Play, Pause, Next, Prev) ---
-  function setupMediaSession(track) {
-    if (!("mediaSession" in navigator) || !track) return;
-    const thumb = track.thumbnail || track.thumbnailUrl || "";
-    const artwork = thumb
-      ? [
-          { src: thumb, sizes: "96x96", type: "image/jpeg" },
-          { src: thumb, sizes: "256x256", type: "image/jpeg" },
-          { src: thumb, sizes: "512x512", type: "image/jpeg" }
-        ]
-      : [];
-
-    try {
-      navigator.mediaSession.metadata = new MediaMetadata({
-        title: track.title || "KZCORD Track",
-        artist: artistNames(track),
-        album: track.album?.name || "KZCORD Music",
-        artwork
-      });
-
-      navigator.mediaSession.playbackState = "playing";
-
-      navigator.mediaSession.setActionHandler("play", () => {
-        userIntentPlaying = true;
-        if (state.engine === "yt" && ytPlayer?.playVideo) {
-          audio.play().catch(() => {});
-          ytPlayer.playVideo();
-          syncPlayPauseIcons(true);
-          broadcastCurrentPlayPause(true);
-        } else if (audio.paused) {
-          audio
-            .play()
-            .then(() => {
-              syncPlayPauseIcons(true);
-              broadcastCurrentPlayPause(true);
-            })
-            .catch(() => {});
+    // Force-kick playback if YouTube player stays in CUED/PAUSED state on song switch
+    setTimeout(() => {
+      if (state.engine === "yt" && userIntentPlaying && player.getPlayerState) {
+        const st = player.getPlayerState();
+        if (st !== window.YT?.PlayerState?.PLAYING && st !== window.YT?.PlayerState?.BUFFERING) {
+          player.unMute?.();
+          player.playVideo();
         }
-      });
-
-      navigator.mediaSession.setActionHandler("pause", () => {
-        userIntentPlaying = false;
-        if (state.engine === "yt" && ytPlayer?.pauseVideo) {
-          ytPlayer.pauseVideo();
-          audio.pause();
-          syncPlayPauseIcons(false);
-          broadcastCurrentPlayPause(false);
-        } else if (!audio.paused) {
-          audio.pause();
-          syncPlayPauseIcons(false);
-          broadcastCurrentPlayPause(false);
-        }
-      });
-
-      navigator.mediaSession.setActionHandler("stop", () => {
-        userIntentPlaying = false;
-        audio.pause();
-        if (ytPlayer?.pauseVideo) ytPlayer.pauseVideo();
-        syncPlayPauseIcons(false);
-      });
-
-      // Clear seekbackward/seekforward so Android Notification Bar displays Next & Previous buttons
-      try {
-        navigator.mediaSession.setActionHandler("seekbackward", null);
-        navigator.mediaSession.setActionHandler("seekforward", null);
-      } catch {}
-
-      navigator.mediaSession.setActionHandler("previoustrack", () => playPrev());
-      navigator.mediaSession.setActionHandler("nexttrack", () => playNext());
-
-      navigator.mediaSession.setActionHandler("seekto", (details) => {
-        if (typeof details.seekTime !== "number") return;
-        const dur = state.engine === "yt" ? ytPlayer?.getDuration?.() || 0 : audio.duration || 0;
-        if (dur > 0) handleSeekInput((details.seekTime / dur) * 100);
-      });
-    } catch {}
-  }
-
-  function updateMediaSessionPosition(cur, dur) {
-    if (!("mediaSession" in navigator) || !navigator.mediaSession.setPositionState) return;
-    if (!Number.isFinite(dur) || dur <= 0) return;
-    try {
-      navigator.mediaSession.setPositionState({
-        duration: dur,
-        playbackRate: state.speed || 1,
-        position: Math.min(Math.max(0, cur || 0), dur)
-      });
-    } catch {}
-  }
-
-  // --- Storage, Taste Memory & Session Persistence ---
-  let lastSessionSaveAt = 0;
-  function persistCurrentPlaybackSession(curSec = 0) {
-    const track = state.queue[state.currentIndex];
-    if (!track) return;
-    localStorage.setItem(
-      STORAGE_KEYS.lastSession,
-      JSON.stringify({
-        track,
-        queue: state.queue.slice(0, 25),
-        currentIndex: state.currentIndex,
-        positionSec: Math.max(0, Math.floor(curSec)),
-        savedAt: Date.now()
-      })
-    );
-  }
-
-  function saveState() {
-    localStorage.setItem(STORAGE_KEYS.liked, JSON.stringify(state.likedSongs));
-    localStorage.setItem(STORAGE_KEYS.playlists, JSON.stringify(state.playlists));
-    localStorage.setItem(STORAGE_KEYS.recent, JSON.stringify(state.recentSongs.slice(0, 40)));
-    renderSidebar();
-  }
-
-  function showToast(msg) {
-    const container = document.getElementById("toast-container");
-    if (!container) return;
-    const el = document.createElement("div");
-    el.className = "toast kz-anim-in";
-    el.textContent = msg;
-    container.appendChild(el);
-    setTimeout(() => el.remove(), 3000);
-  }
-
-  function formatTime(sec) {
-    if (!Number.isFinite(sec) || sec <= 0) return "0:00";
-    const m = Math.floor(sec / 60);
-    const s = Math.floor(sec % 60);
-    return `${m}:${s < 10 ? "0" : ""}${s}`;
-  }
-
-  function artistNames(song) {
-    if (!song?.artists?.length) return song?.artist || "Unknown artist";
-    return song.artists.map((a) => a.name).join(", ");
-  }
-
-  function escapeHtml(str) {
-    return String(str || "")
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;");
-  }
-
-  function isLiked(id) {
-    return state.likedSongs.some((s) => s.id === id);
-  }
-
-  function toggleLike(song) {
-    if (!song?.id) return;
-    const idx = state.likedSongs.findIndex((s) => s.id === song.id);
-    if (idx >= 0) {
-      state.likedSongs.splice(idx, 1);
-      showToast("Removed from Liked Songs");
-    } else {
-      state.likedSongs.unshift(song);
-      showToast("Added to Liked Songs");
-    }
-    saveState();
-    updatePlayerLikeUI();
-    if (state.view === "liked") renderLikedView();
-  }
-
-  function addToPlaylist(playlistId, song) {
-    const pl = state.playlists.find((p) => p.id === playlistId);
-    if (!pl) return;
-    if (pl.tracks.some((t) => t.id === song.id)) {
-      return showToast("Already in playlist");
-    }
-    pl.tracks.push(song);
-    pl.modified = true;
-    saveState();
-    showToast(`Added to ${pl.name}`);
-  }
-
-  function createPlaylist(name) {
-    const clean = name.trim();
-    if (!clean) return;
-    const pl = { id: "pl_" + Date.now(), name: clean, tracks: [] };
-    state.playlists.unshift(pl);
-    saveState();
-    showToast(`Created "${clean}"`);
-    renderUserPlaylistView(pl.id);
-  }
-
-  function buildYouTubeShareUrl(pl) {
-    if (!pl) return "";
-    if (pl.sourcePlaylistId && !pl.modified) {
-      return `https://music.youtube.com/playlist?list=${encodeURIComponent(pl.sourcePlaylistId)}`;
-    }
-    const ids = (pl.tracks || [])
-      .map((t) => t.id)
-      .filter(Boolean)
-      .slice(0, 50);
-    if (!ids.length) return "";
-    return `https://www.youtube.com/watch_videos?video_ids=${encodeURIComponent(ids.join(","))}`;
-  }
-
-  function renderSidebar() {
-    const countEl = document.getElementById("sidebar-liked-count");
-    if (countEl) countEl.textContent = String(state.likedSongs.length);
-
-    const listEl = document.getElementById("sidebar-playlists");
-    if (!listEl) return;
-
-    if (!state.playlists.length) {
-      listEl.innerHTML = `<div style="padding: 10px 12px; font-size: 12.5px; opacity: 0.6;">No playlists yet. Click "+ New" above.</div>`;
-      return;
-    }
-
-    listEl.innerHTML = state.playlists
-      .map(
-        (pl) => `
-        <button type="button" class="nav-item" data-user-playlist="${pl.id}">
-          <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(pl.name)}</span>
-          <span class="nav-count tabular-nums">${pl.tracks.length}</span>
-        </button>
-      `
-      )
-      .join("");
-
-    listEl.querySelectorAll("[data-user-playlist]").forEach((btn) => {
-      btn.onclick = () => renderUserPlaylistView(btn.dataset.userPlaylist);
-    });
-  }
-
-  function songRowHtml(song) {
-    const liked = isLiked(song.id);
-    const albumLabel = song.album?.name ? ` • ${song.album.name}` : "";
-    const thumb = song.thumbnail || song.thumbnailUrl || "";
-    return `
-      <div class="track-row" data-song-id="${escapeHtml(song.id)}" style="display:flex; align-items:center; gap:12px; padding:10px 12px; border-radius:10px; cursor:pointer; border-bottom:1px solid rgba(255,255,255,0.05);">
-        <img src="${escapeHtml(thumb)}" alt="" referrerpolicy="no-referrer" style="width:44px; height:44px; border-radius:6px; object-fit:cover; background:#1a1a1a; flex-shrink:0;" />
-        <div style="flex:1; min-width:0;">
-          <div style="font-weight:600; font-size:14px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(song.title)}</div>
-          <div style="font-size:12.5px; opacity:0.65; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(artistNames(song) + albumLabel)}</div>
-        </div>
-        <span class="tabular-nums" style="font-size:12px; opacity:0.6;">${formatTime(song.durationSeconds)}</span>
-        <button type="button" class="icon-btn row-like-btn" data-id="${escapeHtml(song.id)}" title="Like" style="color:${liked ? "#e11d2e" : "inherit"};">
-          ${liked ? "♥" : "♡"}
-        </button>
-        <button type="button" class="icon-btn row-add-pl-btn" data-id="${escapeHtml(song.id)}" title="Add to playlist">+</button>
-      </div>
-    `;
-  }
-
-  function bindSongListEvents(container, songs) {
-    if (!container) return;
-    container.querySelectorAll(".track-row").forEach((row, idx) => {
-      row.onclick = (e) => {
-        if (e.target.closest(".row-like-btn") || e.target.closest(".row-add-pl-btn")) return;
-        playFromList(songs, idx);
-      };
-    });
-
-    container.querySelectorAll(".row-like-btn").forEach((btn) => {
-      btn.onclick = (e) => {
-        e.stopPropagation();
-        const song = songs.find((s) => s.id === btn.dataset.id);
-        if (song) {
-          toggleLike(song);
-          btn.textContent = isLiked(song.id) ? "♥" : "♡";
-          btn.style.color = isLiked(song.id) ? "#e11d2e" : "inherit";
-        }
-      };
-    });
-
-    container.querySelectorAll(".row-add-pl-btn").forEach((btn) => {
-      btn.onclick = (e) => {
-        e.stopPropagation();
-        const song = songs.find((s) => s.id === btn.dataset.id);
-        if (!song) return;
-        if (!state.playlists.length) {
-          const name = prompt("Enter a name for your first playlist:");
-          if (name) {
-            createPlaylist(name);
-            addToPlaylist(state.playlists[0].id, song);
-          }
-          return;
-        }
-        const names = state.playlists.map((p, i) => `${i + 1}. ${p.name}`).join("\n");
-        const choice = prompt(`Add "${song.title}" to playlist number:\n${names}`);
-        const chosenIdx = Number.parseInt(choice, 10) - 1;
-        if (state.playlists[chosenIdx]) {
-          addToPlaylist(state.playlists[chosenIdx].id, song);
-        }
-      };
-    });
-  }
-
-  let isApplyingRemotePartySync = false;
-  let pendingPartySyncState = null;
-
-  function serializeTrackForParty(t) {
-    return {
-      ...t,
-      videoId: t.id,
-      artist: artistNames(t),
-      thumbnailUrl: t.thumbnail || t.thumbnailUrl || "",
-      durationMs: (t.durationSeconds || 0) * 1000
-    };
-  }
-
-  function buildTasteRecommendationQuery(seedTrack) {
-    const artistPool = new Set();
-    if (seedTrack?.artists?.[0]?.name) artistPool.add(seedTrack.artists[0].name);
-    for (const s of state.likedSongs.slice(0, 5)) {
-      if (s?.artists?.[0]?.name) artistPool.add(s.artists[0].name);
-    }
-    for (const s of state.recentSongs.slice(0, 6)) {
-      if (s?.artists?.[0]?.name) artistPool.add(s.artists[0].name);
-    }
-    const list = Array.from(artistPool).filter((a) => a && a !== "Unknown artist");
-    if (list.length) {
-      const picked = list[Math.floor(Math.random() * list.length)];
-      return `${picked} popular hit songs`;
-    }
-    return seedTrack ? `${seedTrack.title} similar songs` : "trending bollywood hits 2026";
-  }
-
-  let prefetchInFlightForId = null;
-  async function prefetchRecommendedTracks(seedTrack) {
-    if (!seedTrack || prefetchInFlightForId === seedTrack.id) return;
-    if (state.prefetchedNextTracks.length >= 4) return;
-    prefetchInFlightForId = seedTrack.id;
-
-    try {
-      const query = buildTasteRecommendationQuery(seedTrack);
-      const res = await fetch(`${API_BASE}/api/search?q=${encodeURIComponent(query)}&type=song`);
-      const data = await res.json();
-      const raw = data.songs || data.items || [];
-      const existingIds = new Set(state.queue.map((q) => q.id));
-      const fresh = raw.filter((s) => s.id && s.id !== seedTrack.id && !existingIds.has(s.id));
-      for (let i = fresh.length - 1; i > 0; i--) {
-        const j = Math.floor(Math.random() * (i + 1));
-        [fresh[i], fresh[j]] = [fresh[j], fresh[i]];
       }
-      if (fresh.length) {
-        state.prefetchedNextTracks = fresh.slice(0, 10);
-      }
-    } catch {}
-  }
-
-  async function playFromList(songs, index) {
-    state.queue = [...songs];
-    state.currentIndex = index;
-    state.prefetchedNextTracks = [];
-    await playCurrentTrack(0, true);
+    }, 650);
   }
 
   async function playCurrentTrack(startSec = 0, autoStart = true) {
@@ -1113,7 +775,7 @@
       }
     };
 
-    const targetVol = Math.min(1, state.volumeBoost || 0.85);
+    const targetVol = Math.min(1, state.volumeBoost || 1.0);
     audio.loop = false;
     audio.onerror = triggerFallback;
     audio.onended = () => {
@@ -1139,12 +801,12 @@
 
     audio.volume = state.crossfadeSec > 0 ? 0.08 : targetVol;
 
-    // Give HTML5 <audio> stream 4.5s to start so mobile background & lock-screen playback works
+    // 1.5s fast fallback so switching songs never waits 10 seconds
     const fastStartGuard = setTimeout(() => {
       if (state.engine === "html5" && audio.paused && !switchedToFallback) {
         triggerFallback();
       }
-    }, 4500);
+    }, 1500);
 
     try {
       await audio.play();

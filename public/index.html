@@ -6,7 +6,12 @@
     <meta name="theme-color" content="#09090b" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <title>KZCORD · Music & Listen Party</title>
+    <title>KZCORD</title>
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0%25' stop-color='%23ff3b4e'/%3E%3Cstop offset='100%25' stop-color='%23b91c1c'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='16' fill='%2309090b'/%3E%3Crect x='3' y='3' width='58' height='58' rx='14' fill='none' stroke='url(%23g)' stroke-width='3'/%3E%3Cpath d='M26 42V18l20-4v22' fill='none' stroke='%23ffffff' stroke-width='4.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='20' cy='42' r='6' fill='url(%23g)'/%3E%3Ccircle cx='40' cy='36' r='6' fill='url(%23g)'/%3E%3C/svg%3E"
+    />
     <link rel="manifest" href="/manifest.json" />
     <link rel="stylesheet" href="/style.css" />
     <style>
@@ -22,6 +27,80 @@
         0%, 100% { height: 5px; }
         50% { height: 18px; }
       }
+      @keyframes kzAmbientFloat {
+        0% {
+          transform: translate(-50%, -50%) scale(1.15) rotate(0deg);
+          filter: blur(55px) saturate(1.9) brightness(0.8);
+        }
+        33% {
+          transform: translate(-44%, -55%) scale(1.32) rotate(120deg);
+          filter: blur(65px) saturate(2.2) brightness(0.95);
+        }
+        66% {
+          transform: translate(-56%, -45%) scale(1.24) rotate(240deg);
+          filter: blur(58px) saturate(2.0) brightness(0.85);
+        }
+        100% {
+          transform: translate(-50%, -50%) scale(1.15) rotate(360deg);
+          filter: blur(55px) saturate(1.9) brightness(0.8);
+        }
+      }
+      @keyframes kzVipLightSweep {
+        0% { transform: translateX(-140%) skewX(-22deg); }
+        100% { transform: translateX(260%) skewX(-22deg); }
+      }
+      @keyframes kzVipAvatarPulse {
+        0%, 100% {
+          box-shadow: 0 0 8px rgba(239, 68, 68, 0.75), 0 0 18px rgba(225, 29, 46, 0.45);
+        }
+        50% {
+          box-shadow: 0 0 14px rgba(255, 65, 84, 1), 0 0 28px rgba(225, 29, 46, 0.85);
+        }
+      }
+      @keyframes kzCrownShine {
+        0%, 100% {
+          transform: rotate(-14deg) scale(1);
+          filter: drop-shadow(0 0 4px rgba(250, 204, 21, 0.95)) brightness(1.1);
+        }
+        50% {
+          transform: rotate(-6deg) scale(1.22);
+          filter: drop-shadow(0 0 9px rgba(253, 224, 71, 1)) brightness(1.45);
+        }
+      }
+      @keyframes kzPartyPillPopIn {
+        0% {
+          opacity: 0;
+          transform: translateX(14px) scale(0.72);
+          max-width: 0;
+          padding-left: 0;
+          padding-right: 0;
+        }
+        70% {
+          opacity: 1;
+          transform: translateX(-2px) scale(1.05);
+          max-width: 170px;
+        }
+        100% {
+          opacity: 1;
+          transform: translateX(0) scale(1);
+          max-width: 170px;
+        }
+      }
+      @keyframes kzPartyPillPopOut {
+        0% {
+          opacity: 1;
+          transform: translateX(0) scale(1);
+          max-width: 170px;
+        }
+        100% {
+          opacity: 0;
+          transform: translateX(14px) scale(0.72);
+          max-width: 0;
+          padding-left: 0;
+          padding-right: 0;
+        }
+      }
+
       .kz-anim-in {
         animation: kzFadeSlideIn 0.24s ease-out both;
       }
@@ -49,6 +128,113 @@
         animation-play-state: paused;
         height: 5px;
       }
+
+      /* Full-Screen Now Playing Moving Ambient Glow */
+      .kz-ambient-bg-wrap {
+        position: absolute;
+        inset: 0;
+        overflow: hidden;
+        pointer-events: none;
+        z-index: 0;
+      }
+      .kz-ambient-blob {
+        position: absolute;
+        top: 42%;
+        left: 50%;
+        width: min(520px, 115vw);
+        height: min(520px, 115vw);
+        border-radius: 50%;
+        background-size: cover;
+        background-position: center;
+        opacity: 0.62;
+        animation: kzAmbientFloat 16s ease-in-out infinite;
+        transition: background-image 0.8s ease, opacity 0.5s ease;
+        will-change: transform, filter;
+      }
+      .kz-ambient-blob.secondary {
+        top: 56%;
+        left: 46%;
+        width: min(440px, 95vw);
+        height: min(440px, 95vw);
+        opacity: 0.45;
+        animation-duration: 22s;
+        animation-direction: reverse;
+      }
+      .kz-ambient-blob.paused {
+        animation-play-state: paused;
+        opacity: 0.28;
+      }
+      .kz-ambient-vignette {
+        position: absolute;
+        inset: 0;
+        background: radial-gradient(circle at 50% 42%, rgba(9, 9, 11, 0.22) 0%, rgba(9, 9, 11, 0.88) 78%, #09090b 100%);
+      }
+      #mobile-full-player > *:not(.kz-ambient-bg-wrap) {
+        position: relative;
+        z-index: 1;
+      }
+
+      /* VIP Party Listener Styling */
+      .kz-vip-member-card {
+        position: relative;
+        overflow: hidden;
+        background: linear-gradient(135deg, rgba(153, 27, 27, 0.34) 0%, rgba(45, 10, 18, 0.72) 55%, rgba(127, 29, 29, 0.38) 100%) !important;
+        border: 1px solid rgba(248, 113, 113, 0.48) !important;
+      }
+      .kz-vip-member-card::after {
+        content: "";
+        position: absolute;
+        top: 0;
+        left: 0;
+        width: 45%;
+        height: 100%;
+        background: linear-gradient(90deg, transparent, rgba(255, 120, 120, 0.28), transparent);
+        animation: kzVipLightSweep 2.6s infinite linear;
+        pointer-events: none;
+      }
+      .kz-vip-avatar-ring {
+        border: 2px solid #ff3b4e !important;
+        animation: kzVipAvatarPulse 1.8s infinite ease-in-out;
+      }
+      .kz-vip-crown {
+        position: absolute;
+        top: -9px;
+        right: -7px;
+        font-size: 13px;
+        line-height: 1;
+        z-index: 3;
+        pointer-events: none;
+        animation: kzCrownShine 1.5s infinite ease-in-out;
+      }
+
+      /* Topbar Animated Party Pill (> 2 members) */
+      .kz-topbar-party-pill {
+        display: none;
+        align-items: center;
+        gap: 7px;
+        padding: 6px 12px;
+        border-radius: 999px;
+        background: linear-gradient(135deg, rgba(225, 29, 46, 0.22), rgba(24, 24, 27, 0.92));
+        border: 1px solid rgba(248, 113, 113, 0.45);
+        color: #fff;
+        font-size: 12.5px;
+        font-weight: 700;
+        cursor: pointer;
+        white-space: nowrap;
+        overflow: hidden;
+        box-shadow: 0 4px 16px rgba(225, 29, 46, 0.28);
+      }
+      .kz-topbar-party-pill.is-visible {
+        display: inline-flex;
+        animation: kzPartyPillPopIn 0.34s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+      }
+      .kz-topbar-party-pill.is-hiding {
+        display: inline-flex;
+        pointer-events: none;
+        animation: kzPartyPillPopOut 0.26s cubic-bezier(0.4, 0, 1, 1) forwards;
+      }
+
+      /* Synced Lyrics */
       .kz-lyric-line {
         padding: 7px 10px;
         border-radius: 8px;
@@ -67,7 +253,7 @@
         background: rgba(225, 29, 46, 0.16);
       }
 
-      /* White / Light Theme Overrides */
+      /* Light Mode Overrides */
       body.kz-light-theme {
         background: #f4f4f6 !important;
         color: #111115 !important;
@@ -83,6 +269,7 @@
       }
       body.kz-light-theme .modal-card,
       body.kz-light-theme #fb-profile-menu,
+      body.kz-light-theme #pl-3line-dropdown,
       body.kz-light-theme .suggestions-dropdown {
         background: #ffffff !important;
         color: #111115 !important;
@@ -93,8 +280,13 @@
       body.kz-light-theme .btn-ghost-sm,
       body.kz-light-theme .icon-btn,
       body.kz-light-theme #fb-profile-menu button,
-      body.kz-light-theme #fb-menu-name {
+      body.kz-light-theme #fb-menu-name,
+      body.kz-light-theme #pl-3line-dropdown button {
         color: #18181b !important;
+      }
+      body.kz-light-theme #fb-menu-logout-btn,
+      body.kz-light-theme #delete-pl-btn {
+        color: #e11d2e !important;
       }
       body.kz-light-theme .btn-secondary,
       body.kz-light-theme .search-form,
@@ -204,61 +396,82 @@
             <div id="topbar-suggestions" class="suggestions-dropdown hidden" role="listbox"></div>
           </div>
 
-          <!-- Right Action Controls: Sound EQ + Listen Party + Profile Avatar -->
+          <!-- Right Action Controls: Animated Party Pill (> 2 users) + Clean Profile Avatar -->
           <div style="margin-left: auto; display: flex; align-items: center; gap: 10px; position: relative;">
             <button
               type="button"
-              id="eq-open-btn"
-              class="btn-secondary"
-              style="display: inline-flex; align-items: center; gap: 6px; padding: 6px 11px; border-radius: 999px; font-size: 12.5px;"
-              title="Bass, Vocal, Crossfade & Speed"
+              id="topbar-party-pill-btn"
+              class="kz-topbar-party-pill"
+              title="View Connected Party Listeners"
             >
-              <svg viewBox="0 0 24 24" style="width:15px; height:15px;" aria-hidden="true">
-                <path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
-              </svg>
-              <span>Sound</span>
-            </button>
-
-            <button
-              type="button"
-              id="party-open-btn"
-              class="btn-secondary"
-              style="display: inline-flex; align-items: center; gap: 7px; padding: 6px 13px; border-radius: 999px; font-size: 12.5px; transition: all 0.2s ease;"
-              title="Listen Together Party"
-            >
-              <span id="party-status-dot" style="width: 8px; height: 8px; border-radius: 50%; background: #71717a;"></span>
-              <span id="party-btn-label" style="max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">Party</span>
+              <span class="kz-live-dot" style="width: 8px; height: 8px; border-radius: 50%; background: #22c55e; flex-shrink: 0;"></span>
+              <span>Party</span>
+              <span
+                id="topbar-party-pill-count"
+                class="tabular-nums"
+                style="background: #e11d2e; color: #fff; font-size: 11px; padding: 1px 6px; border-radius: 999px;"
+              >3</span>
             </button>
 
             <button
               type="button"
               id="fb-profile-btn"
-              title="Account & Theme"
-              style="display: flex; align-items: center; justify-content: center; width: 36px; height: 36px; border-radius: 50%; border: 1.5px solid rgba(255,255,255,0.18); background: #18181b; color: #fff; cursor: pointer; overflow: hidden; padding: 0; flex-shrink: 0;"
+              title="Account, Sound, Party & Theme"
+              style="display: flex; align-items: center; justify-content: center; width: 38px; height: 38px; border-radius: 50%; border: 1.5px solid rgba(255,255,255,0.2); background: #18181b; color: #fff; cursor: pointer; overflow: hidden; padding: 0; flex-shrink: 0; position: relative;"
             >
               <img id="fb-avatar-img" alt="Profile" class="hidden" referrerpolicy="no-referrer" style="width: 100%; height: 100%; object-fit: cover;" />
-              <span id="fb-avatar-initials" style="font-size: 13px; font-weight: 700;">U</span>
+              <span id="fb-avatar-initials" style="font-size: 13.5px; font-weight: 700;">U</span>
             </button>
 
             <div
               id="fb-profile-menu"
               class="hidden kz-anim-in"
-              style="position: absolute; right: 0; top: 45px; width: 255px; background: #141417; border: 1px solid rgba(255,255,255,0.12); border-radius: 12px; padding: 12px; box-shadow: 0 12px 32px rgba(0,0,0,0.65); z-index: 9998;"
+              style="position: absolute; right: 0; top: 46px; width: 265px; background: #141417; border: 1px solid rgba(255,255,255,0.12); border-radius: 13px; padding: 12px; box-shadow: 0 14px 36px rgba(0,0,0,0.72); z-index: 9998;"
             >
+              <!-- Profile Name & Sync Status -->
               <div style="padding-bottom: 10px; border-bottom: 1px solid rgba(255,255,255,0.08); margin-bottom: 8px;">
-                <div id="fb-menu-name" style="font-weight: 700; font-size: 14.5px; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">User</div>
-                <div id="fb-menu-email" style="font-size: 12px; opacity: 0.65; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">Signed in</div>
+                <div id="fb-menu-name" style="font-weight: 700; font-size: 15px; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">User</div>
+                <div id="fb-menu-email" style="font-size: 12px; opacity: 0.65; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px;">Signed in</div>
                 <div style="font-size: 11px; color: #22c55e; margin-top: 4px;">● Cloud Sync Active</div>
               </div>
 
-              <!-- Dark / White Theme Switch -->
-              <div style="display:flex; align-items:center; justify-content:space-between; padding:6px 8px; margin-bottom:6px; background:rgba(255,255,255,0.04); border-radius:8px;">
-                <span style="font-size:12.5px; font-weight:600;">Theme</span>
-                <div style="display:flex; gap:4px; background:rgba(0,0,0,0.25); padding:2px; border-radius:7px;">
+              <!-- Dark Mode / Light Mode Switch -->
+              <div style="display:flex; align-items:center; justify-content:space-between; padding:7px 9px; margin-bottom:8px; background:rgba(255,255,255,0.05); border-radius:9px;">
+                <span style="font-size:12.5px; font-weight:600;">Appearance</span>
+                <div style="display:flex; gap:4px; background:rgba(0,0,0,0.28); padding:2px; border-radius:7px;">
                   <button type="button" id="theme-dark-btn" style="border:none; border-radius:6px; padding:4px 9px; font-size:11.5px; font-weight:600; cursor:pointer; background:#e11d2e; color:#fff;">Dark</button>
-                  <button type="button" id="theme-light-btn" style="border:none; border-radius:6px; padding:4px 9px; font-size:11.5px; font-weight:600; cursor:pointer; background:transparent; color:inherit;">White</button>
+                  <button type="button" id="theme-light-btn" style="border:none; border-radius:6px; padding:4px 9px; font-size:11.5px; font-weight:600; cursor:pointer; background:transparent; color:inherit;">Light</button>
                 </div>
               </div>
+
+              <!-- Sound Studio & Listen Party Buttons Inside Profile Menu -->
+              <button
+                type="button"
+                id="eq-open-btn"
+                style="width: 100%; text-align: left; background: transparent; border: none; color: #fff; padding: 8px 10px; border-radius: 8px; font-size: 13px; cursor: pointer; display: flex; align-items: center; justify-content: space-between;"
+              >
+                <span style="display:inline-flex; align-items:center; gap:8px;">
+                  <svg viewBox="0 0 24 24" style="width:15px; height:15px;" aria-hidden="true">
+                    <path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+                  </svg>
+                  <span>Sound Studio (EQ & Boost)</span>
+                </span>
+                <span style="font-size:11px; opacity:0.55;">200%</span>
+              </button>
+
+              <button
+                type="button"
+                id="party-open-btn"
+                style="width: 100%; text-align: left; background: transparent; border: none; color: #fff; padding: 8px 10px; border-radius: 8px; font-size: 13px; cursor: pointer; display: flex; align-items: center; justify-content: space-between;"
+              >
+                <span style="display:inline-flex; align-items:center; gap:8px;">
+                  <span id="party-status-dot" style="width: 8px; height: 8px; border-radius: 50%; background: #71717a; flex-shrink:0;"></span>
+                  <span id="party-btn-label">Listen Party</span>
+                </span>
+                <span style="font-size:11px; opacity:0.55;">Live</span>
+              </button>
+
+              <div style="border-top: 1px solid rgba(255,255,255,0.08); margin: 6px 0;"></div>
 
               <button type="button" id="fb-menu-liked-btn" style="width: 100%; text-align: left; background: transparent; border: none; color: #fff; padding: 8px 10px; border-radius: 8px; font-size: 13px; cursor: pointer; display: flex; justify-content: space-between;">
                 <span>Liked Songs</span>
@@ -279,6 +492,11 @@
               <button type="button" id="fb-menu-logout-btn" style="width: 100%; text-align: left; background: rgba(225,29,46,0.14); border: none; color: #ff4d5e; font-weight: 600; padding: 8px 10px; border-radius: 8px; font-size: 13px; cursor: pointer;">
                 Logout
               </button>
+
+              <!-- App Version Footer -->
+              <div style="text-align: center; font-size: 11px; opacity: 0.5; margin-top: 9px; padding-top: 6px; border-top: 1px solid rgba(255,255,255,0.06); letter-spacing: 0.04em;">
+                KZCORD · Version 1.1
+              </div>
             </div>
           </div>
         </header>
@@ -390,7 +608,7 @@
       </div>
 
       <div class="player-right">
-        <button type="button" id="player-eq-btn" class="icon-btn" aria-label="Sound Equalizer & Crossfade" title="Bass, Vocal, Crossfade & Speed">
+        <button type="button" id="player-eq-btn" class="icon-btn" aria-label="Sound Equalizer & Crossfade" title="Bass, Vocal, Crossfade & 200% Boost">
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
             <path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
           </svg>
@@ -413,7 +631,7 @@
             <path d="M11 5 6 9H2v6h4l5 4V5ZM22 9l-6 6M16 9l6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
           </svg>
         </button>
-        <input id="player-volume" type="range" min="0" max="1" step="0.01" value="0.85" class="range-slider volume-slider" aria-label="Volume" />
+        <input id="player-volume" type="range" min="0" max="2" step="0.02" value="1" class="range-slider volume-slider" aria-label="Volume Boost (up to 200%)" />
       </div>
 
       <div class="mobile-mini-actions">
@@ -462,15 +680,22 @@
       </button>
     </nav>
 
-    <!-- Full-Screen Now Playing Overlay (With Synced Lyrics + Live Visualizer) -->
+    <!-- Full-Screen Now Playing Overlay (With Moving Faded Album Glow + Synced Lyrics + Visualizer) -->
     <div
       id="mobile-full-player"
       class="mobile-full-player hidden kz-anim-in"
       role="dialog"
       aria-modal="true"
       aria-label="Now playing"
-      style="position: fixed; inset: 0; z-index: 9500; background: radial-gradient(circle at top, #27090d 0%, #09090b 65%); color: #fff; display: none; flex-direction: column; align-items: center; justify-content: space-between; padding: 20px 24px 32px 24px; overflow-y: auto;"
+      style="position: fixed; inset: 0; z-index: 9500; background: #09090b; color: #fff; display: none; flex-direction: column; align-items: center; justify-content: space-between; padding: 20px 24px 32px 24px; overflow-y: auto;"
     >
+      <!-- Moving Faded Album Color Ambient Effect -->
+      <div class="kz-ambient-bg-wrap" aria-hidden="true">
+        <div id="mfp-ambient-blob-1" class="kz-ambient-blob paused"></div>
+        <div id="mfp-ambient-blob-2" class="kz-ambient-blob secondary paused"></div>
+        <div class="kz-ambient-vignette"></div>
+      </div>
+
       <div class="mfp-topbar" style="width: 100%; max-width: 520px; display: flex; align-items: center; justify-content: space-between;">
         <button type="button" id="mfp-close-btn" class="icon-btn" aria-label="Minimize player" title="Close full-screen" style="color:#fff;">
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
@@ -489,7 +714,7 @@
           <button type="button" id="mfp-lyrics-toggle-btn" class="btn-ghost-sm" style="font-size:11.5px; padding:5px 9px; border-radius:999px; color:#fff;" title="Toggle Synced Lyrics">
             Lyrics
           </button>
-          <button type="button" id="mfp-eq-btn" class="icon-btn" aria-label="Sound Equalizer" title="Bass, Vocal, Crossfade & Speed" style="color:#fff;">
+          <button type="button" id="mfp-eq-btn" class="icon-btn" aria-label="Sound Equalizer" title="Bass, Vocal, Crossfade & 200% Boost" style="color:#fff;">
             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
               <path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
             </svg>
@@ -504,7 +729,7 @@
 
       <!-- Album Cover Art -->
       <div id="mfp-art-container" class="mfp-art-container" style="width: min(320px, 72vw); height: min(320px, 72vw); margin: 12px auto; display: flex; align-items: center; justify-content: center;">
-        <img id="mfp-art" class="mfp-art hidden" alt="Album Cover" referrerpolicy="no-referrer" style="width: 100%; height: 100%; border-radius: 18px; object-fit: cover; box-shadow: 0 20px 50px rgba(0,0,0,0.75); border: 1px solid rgba(255,255,255,0.1);" />
+        <img id="mfp-art" class="mfp-art hidden" alt="Album Cover" referrerpolicy="no-referrer" style="width: 100%; height: 100%; border-radius: 18px; object-fit: cover; box-shadow: 0 20px 50px rgba(0,0,0,0.75); border: 1px solid rgba(255,255,255,0.14);" />
         <div id="mfp-art-fallback" class="art-fallback art-fallback-lg" style="width: 100%; height: 100%; border-radius: 18px;">
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path d="M9 18V5l12-2v13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
@@ -585,11 +810,11 @@
       </div>
     </div>
 
-    <!-- Sound Equalizer, Quality, Crossfade, Default & Save Modal -->
+    <!-- Sound Equalizer, 200% Volume Boost, Crossfade, Default & Save Modal -->
     <div id="eq-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="eq-modal-title" style="z-index: 9996;">
       <div class="modal-card kz-anim-in" style="max-width: 415px;">
         <div class="modal-header">
-          <h2 id="eq-modal-title" class="modal-title">Sound Studio · EQ & Crossfade</h2>
+          <h2 id="eq-modal-title" class="modal-title">Sound Studio · EQ & 200% Boost</h2>
           <button type="button" id="eq-close-btn" class="icon-btn" aria-label="Close equalizer">
             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
               <path d="M18 6 6 18M6 6l12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
@@ -597,12 +822,19 @@
           </button>
         </div>
 
-        <div style="display: flex; flex-direction: column; gap: 13px; margin-top: 10px;">
+        <div style="display: flex; flex-direction: column; gap: 12px; margin-top: 10px;">
           <div style="display: flex; gap: 6px; flex-wrap: wrap;">
             <button type="button" class="btn-ghost-sm eq-preset-btn" data-preset="default">Default</button>
             <button type="button" class="btn-ghost-sm eq-preset-btn" data-preset="bass">Bass Boost</button>
             <button type="button" class="btn-ghost-sm eq-preset-btn" data-preset="vocal">Clear Vocal</button>
             <button type="button" class="btn-ghost-sm eq-preset-btn" data-preset="lofi">Slowed + Bass</button>
+          </div>
+
+          <div>
+            <div style="display:flex; justify-content:space-between; font-size:12.5px; margin-bottom:4px;">
+              <span>Volume Boost (Max 200%)</span><span id="eq-vol-boost-val" class="tabular-nums">100%</span>
+            </div>
+            <input id="eq-vol-boost-slider" type="range" min="0" max="2" step="0.02" value="1" class="range-slider" style="width:100%;" />
           </div>
 
           <div>
@@ -656,7 +888,7 @@
       </div>
     </div>
 
-    <!-- Listen Party Modal (With Live Connected Members List + Solo Sync Toggle) -->
+    <!-- Listen Party Modal (With Live Connected Members List, VIP Badges & Leader Controls) -->
     <div id="party-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="party-modal-title" style="z-index: 9995;">
       <div class="modal-card kz-anim-in" style="max-width: 410px;">
         <div class="modal-header">

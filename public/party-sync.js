@@ -1,451 +1,550 @@
 (() => {
-  const PARTY_API_BASE = window.KZCORD_API_BASE || "https://music-website-3qz9.onrender.com";
-  const PARTY_WS_BASE = PARTY_API_BASE.replace(/^http/i, "ws");
+  const API_BASE = window.KZCORD_API_BASE || "https://music-website-3qz9.onrender.com";
+  const WS_BASE = API_BASE.replace(/^http/i, "ws");
 
-  const DEVICE_ID_KEY = "kzcord_party_device_id_v1";
-  let deviceId = localStorage.getItem(DEVICE_ID_KEY);
-  if (!deviceId) {
-    deviceId = "kz_web_" + Math.random().toString(36).slice(2, 12);
-    localStorage.setItem(DEVICE_ID_KEY, deviceId);
+  const VIP_SPECIAL_NAMES = new Set(["AJAY", "KZAJAY", "BHUPENDRA", "DIPU", "BONA"]);
+
+  const partyState = {
+    ws: null,
+    roomId: null,
+    hostId: null,
+    myClientId: null,
+    myCanControl: true,
+    members: [],
+    lastPlayback: null,
+    reconnectTimer: null,
+    manualLeave: false
+  };
+
+  let topbarPillHideTimer = null;
+
+  function isVipListenerName(rawName) {
+    const clean = String(rawName || "").trim().toUpperCase();
+    if (!clean) return false;
+    if (VIP_SPECIAL_NAMES.has(clean)) return true;
+    const firstWord = clean.split(/\s+/)[0];
+    return VIP_SPECIAL_NAMES.has(firstWord);
   }
 
-  let currentCode = null;
-  let memberToken = null;
-  let myMemberId = null;
-  let hostMemberId = null;
-  let hostDisplayName = "Host";
-  let currentMembers = [];
-  let syncWithPartyEnabled = true;
-  let ws = null;
-  let clockOffsetMs = 0;
-  let lastAppliedPlaybackSeq = 0;
-  let lastAppliedQueueSeq = 0;
-  let lastLocalActionAt = 0;
-  let cachedQueue = [];
-  let pingTimer = null;
-
-  const modal = document.getElementById("party-modal");
-  const setupView = document.getElementById("party-setup-view");
-  const activeView = document.getElementById("party-active-view");
-  const statusDot = document.getElementById("party-status-dot");
-  const btnLabel = document.getElementById("party-btn-label");
-  const syncToggle = document.getElementById("party-sync-toggle");
-
-  function normalizeCode(raw) {
-    return String(raw || "")
-      .trim()
-      .toUpperCase()
-      .replace(/^KZ-?/, "")
-      .replace(/\s+/g, "")
-      .replace(/[^A-Z0-9]/g, "");
+  function escapePartyHtml(str) {
+    return String(str || "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
   }
 
-  function getUserDisplayName() {
-    const menuName = document.getElementById("fb-menu-name")?.textContent?.trim();
-    if (menuName && menuName !== "User") return menuName;
-    return "KZCORD User";
+  function getCurrentUserIdentity() {
+    const name =
+      document.getElementById("fb-menu-name")?.textContent?.trim() ||
+      localStorage.getItem("kzcord_user_name") ||
+      "Listener";
+    const imgEl = document.getElementById("fb-avatar-img");
+    const photoURL =
+      imgEl && !imgEl.classList.contains("hidden") && imgEl.src
+        ? imgEl.src
+        : localStorage.getItem("kzcord_user_photo") || "";
+    return { name, photoURL };
   }
 
-  function resolveHostNameFromMembers(members, hostId) {
-    if (!Array.isArray(members)) return;
-    currentMembers = members;
-    const hostObj = members.find((m) => m.id === hostId || m.isHost);
-    if (hostObj) {
-      hostDisplayName = (hostObj.displayName || hostObj.name || "Host").replace(/\s*\(Web\)$/i, "");
-    }
+  function showPartyToast(msg) {
+    const container = document.getElementById("toast-container");
+    if (!container) return;
+    const el = document.createElement("div");
+    el.className = "toast kz-anim-in";
+    el.textContent = msg;
+    container.appendChild(el);
+    setTimeout(() => el.remove(), 3000);
   }
 
-  function renderMembersList() {
-    const listEl = document.getElementById("party-members-list");
-    const countEl = document.getElementById("party-members-count");
-    if (countEl) countEl.textContent = String(currentMembers.length || 1);
-    if (!listEl) return;
-
-    if (!currentMembers.length) {
-      listEl.innerHTML = `<div style="opacity:0.7;">● ${hostDisplayName} (Host)</div>`;
+  // --- Dynamic Browser Tab Title ("KZCORD" vs "KZCORD - Owner Listening") ---
+  function updateBrowserTabTitle(membersList = []) {
+    const inParty = Boolean(partyState.roomId);
+    if (!inParty || !Array.isArray(membersList) || !membersList.length) {
+      document.title = "KZCORD";
       return;
     }
 
-    listEl.innerHTML = currentMembers
-      .map((m) => {
-        const cleanName = String(m.displayName || m.name || "Listener").replace(/</g, "&lt;");
-        const isHost = m.id === hostMemberId || m.isHost;
-        const isMe = m.id === myMemberId;
-        const dotColor = m.connected === false ? "#71717a" : "#22c55e";
+    const hasVipOwner = membersList.some((m) => {
+      const memberName = typeof m === "string" ? m : m?.name || m?.displayName || "";
+      return isVipListenerName(memberName);
+    });
+
+    document.title = hasVipOwner ? "KZCORD - Owner Listening" : "KZCORD";
+  }
+
+  // --- Topbar Animated Party Pill (Shows only when Party has > 2 users) ---
+  function syncTopbarPartyPill(membersCount) {
+    const pillBtn = document.getElementById("topbar-party-pill-btn");
+    const pillCount = document.getElementById("topbar-party-pill-count");
+    if (!pillBtn) return;
+
+    const inParty = Boolean(partyState.roomId);
+    const shouldShow = inParty && Number(membersCount) > 2;
+
+    if (shouldShow) {
+      clearTimeout(topbarPillHideTimer);
+      if (pillCount) pillCount.textContent = String(membersCount);
+      pillBtn.classList.remove("is-hiding");
+      if (!pillBtn.classList.contains("is-visible")) {
+        pillBtn.classList.add("is-visible");
+      }
+    } else if (pillBtn.classList.contains("is-visible")) {
+      pillBtn.classList.remove("is-visible");
+      pillBtn.classList.add("is-hiding");
+      clearTimeout(topbarPillHideTimer);
+      topbarPillHideTimer = setTimeout(() => {
+        pillBtn.classList.remove("is-hiding");
+      }, 260);
+    }
+  }
+
+  // --- Update Profile Menu Dot/Label & Modal Views ---
+  function updatePartyUIState() {
+    const inParty = Boolean(partyState.roomId);
+    const setupView = document.getElementById("party-setup-view");
+    const activeView = document.getElementById("party-active-view");
+    const codeDisplay = document.getElementById("party-room-code-display");
+    const roleBadge = document.getElementById("party-role-badge");
+    const statusDot = document.getElementById("party-status-dot");
+    const btnLabel = document.getElementById("party-btn-label");
+
+    if (setupView) {
+      setupView.classList.toggle("hidden", inParty);
+      setupView.style.display = inParty ? "none" : "flex";
+    }
+    if (activeView) {
+      activeView.classList.toggle("hidden", !inParty);
+      activeView.style.display = inParty ? "flex" : "none";
+    }
+    if (codeDisplay) {
+      codeDisplay.textContent = partyState.roomId || "------";
+    }
+
+    const amIHost = Boolean(partyState.hostId) && partyState.hostId === partyState.myClientId;
+    if (roleBadge) {
+      roleBadge.textContent = amIHost
+        ? "You are the Party Leader (Click a name to manage)"
+        : partyState.myCanControl
+        ? "Connected · Playback Synced"
+        : "Connected · Listen-Only Mode";
+      roleBadge.style.color = amIHost ? "#facc15" : partyState.myCanControl ? "#22c55e" : "#f59e0b";
+    }
+
+    if (statusDot) {
+      statusDot.style.background = inParty ? "#22c55e" : "#71717a";
+      statusDot.classList.toggle("kz-live-dot", inParty);
+    }
+    if (btnLabel) {
+      btnLabel.textContent = inParty ? `Party (${partyState.roomId})` : "Listen Party";
+    }
+  }
+
+  // --- Host Action Modal: Remove Control / Kick from Party / Cancel ---
+  function openHostMemberActionMenu(member) {
+    document.getElementById("kz-host-member-modal")?.remove();
+
+    const overlay = document.createElement("div");
+    overlay.id = "kz-host-member-modal";
+    overlay.className = "modal-backdrop kz-anim-in";
+    overlay.style.cssText = "z-index: 9999;";
+
+    const hasControl = member.canControl !== false;
+    const toggleBtnLabel = hasControl ? "Remove Control" : "Allow Control";
+    const toggleBtnColor = hasControl ? "#f59e0b" : "#22c55e";
+
+    overlay.innerHTML = `
+      <div class="modal-card" style="max-width: 340px; text-align: center;">
+        <div style="font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; color: #facc15; font-weight: 700; margin-bottom: 4px;">
+          Party Leader Action
+        </div>
+        <h3 style="font-size: 17px; font-weight: 700; margin-bottom: 4px;">${escapePartyHtml(member.name)}</h3>
+        <p style="font-size: 12.5px; opacity: 0.68; margin-bottom: 16px;">
+          ${hasControl ? "Ye member abhi gaana change ya pause kar sakta hai." : "Is member ka playback control abhi band hai."}
+        </p>
+
+        <div style="display: flex; flex-direction: column; gap: 8px;">
+          <button
+            type="button"
+            id="kz-host-toggle-ctrl-btn"
+            class="btn-secondary btn-full"
+            style="color: ${toggleBtnColor}; border-color: rgba(255,255,255,0.14); justify-content: center;"
+          >
+            ${toggleBtnLabel}
+          </button>
+
+          <button
+            type="button"
+            id="kz-host-kick-btn"
+            class="btn-primary btn-full"
+            style="background: #dc2626; justify-content: center;"
+          >
+            Kick from Party
+          </button>
+
+          <button
+            type="button"
+            id="kz-host-cancel-btn"
+            class="btn-ghost-sm btn-full"
+            style="justify-content: center; padding: 9px;"
+          >
+            Cancel
+          </button>
+        </div>
+      </div>
+    `;
+
+    document.body.appendChild(overlay);
+
+    document.getElementById("kz-host-cancel-btn").onclick = () => overlay.remove();
+    overlay.onclick = (e) => {
+      if (e.target === overlay) overlay.remove();
+    };
+
+    document.getElementById("kz-host-toggle-ctrl-btn").onclick = () => {
+      if (partyState.ws && partyState.ws.readyState === WebSocket.OPEN) {
+        partyState.ws.send(
+          JSON.stringify({
+            type: "set_member_control",
+            roomId: partyState.roomId,
+            targetId: member.id,
+            canControl: !hasControl
+          })
+        );
+      }
+      overlay.remove();
+    };
+
+    document.getElementById("kz-host-kick-btn").onclick = () => {
+      if (partyState.ws && partyState.ws.readyState === WebSocket.OPEN) {
+        partyState.ws.send(
+          JSON.stringify({
+            type: "kick_member",
+            roomId: partyState.roomId,
+            targetId: member.id
+          })
+        );
+      }
+      overlay.remove();
+    };
+  }
+
+  // --- Render Party Members (VIP Red + Crown + Moving Light, Host Golden, Normal Others) ---
+  function renderPartyMembers(membersInput) {
+    const listEl = document.getElementById("party-members-list");
+    const countEl = document.getElementById("party-members-count");
+    if (!listEl) return;
+
+    const selfUser = getCurrentUserIdentity();
+    const hostId = partyState.hostId || "";
+    const myId = partyState.myClientId || "";
+    const amIHost = Boolean(hostId) && hostId === myId;
+
+    const rawMembers =
+      Array.isArray(membersInput) && membersInput.length
+        ? membersInput
+        : [
+            {
+              id: myId,
+              name: selfUser.name,
+              photoURL: selfUser.photoURL,
+              isHost: amIHost,
+              canControl: partyState.myCanControl,
+              isSelf: true
+            }
+          ];
+
+    partyState.members = rawMembers;
+    if (countEl) countEl.textContent = String(rawMembers.length);
+
+    listEl.innerHTML = rawMembers
+      .map((m, idx) => {
+        const name = typeof m === "string" ? m : m.name || m.displayName || "Listener";
+        const photoURL = typeof m === "object" ? m.photoURL || m.avatar || m.picture || "" : "";
+        const isHost = typeof m === "object" && (Boolean(m.isHost) || (hostId && m.id === hostId));
+        const isSelf =
+          (typeof m === "object" && (Boolean(m.isSelf) || (myId && m.id === myId))) || name === selfUser.name;
+        const canControl = typeof m === "object" ? m.canControl !== false : true;
+        const isVip = isVipListenerName(name);
+
+        // Priority: VIP -> Glowing Red | Party Host -> Golden | Remaining -> Normal
+        const nameColor = isVip ? "#ff3b4e" : isHost ? "#facc15" : "#f4f4f5";
+        const cardClass = isVip ? "kz-vip-member-card" : "";
+        const cardBg = isVip
+          ? ""
+          : isHost
+          ? "background: rgba(250, 204, 21, 0.11); border: 1px solid rgba(250, 204, 21, 0.3);"
+          : "background: rgba(255, 255, 255, 0.04); border: 1px solid rgba(255, 255, 255, 0.07);";
+
+        const initial = name.charAt(0).toUpperCase() || "U";
+        const avatarRingClass = isVip ? "kz-vip-avatar-ring" : "";
+        const avatarBorder = isVip
+          ? ""
+          : isHost
+          ? "border: 1.5px solid #facc15;"
+          : "border: 1.5px solid rgba(255,255,255,0.18);";
+
+        const avatarHtml = photoURL
+          ? `<img src="${escapePartyHtml(photoURL)}" alt="" referrerpolicy="no-referrer" style="width:100%; height:100%; object-fit:cover; border-radius:50%;" />`
+          : `<span style="font-size:12px; font-weight:700; color:#fff;">${initial}</span>`;
+
+        const clickableAttr =
+          amIHost && !isSelf ? `data-member-idx="${idx}" title="Click to Kick or Remove Control"` : "";
+        const cursorStyle = amIHost && !isSelf ? "cursor: pointer;" : "cursor: default;";
+
         return `
-          <div style="display:flex; align-items:center; justify-content:space-between; padding:4px 0;">
-            <div style="display:flex; align-items:center; gap:8px;">
-              <span style="width:7px; height:7px; border-radius:50%; background:${dotColor};"></span>
-              <span>${cleanName}${isMe ? " (You)" : ""}</span>
+          <div class="kz-party-member-row ${cardClass}" ${clickableAttr} style="display:flex; align-items:center; justify-content:space-between; padding:7px 10px; border-radius:10px; margin-bottom:3px; ${cursorStyle} ${cardBg}">
+            <div style="display:flex; align-items:center; gap:10px; min-width:0; position:relative; z-index:2;">
+              <div class="${avatarRingClass}" style="position:relative; width:30px; height:30px; border-radius:50%; background:#27272a; display:flex; align-items:center; justify-content:center; flex-shrink:0; ${avatarBorder}">
+                ${isVip ? `<span class="kz-vip-crown" aria-hidden="true">👑</span>` : ""}
+                ${avatarHtml}
+              </div>
+              <div style="min-width:0;">
+                <div style="font-weight:700; font-size:13.5px; color:${nameColor}; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; ${isVip ? "text-shadow: 0 0 10px rgba(255, 59, 78, 0.55);" : ""}">
+                  ${escapePartyHtml(name)}${isSelf ? " (You)" : ""}
+                </div>
+                ${!canControl ? `<div style="font-size:10.5px; color:#f59e0b;">Control Disabled</div>` : ""}
+              </div>
             </div>
-            <span style="font-size:11px; opacity:0.65;">${isHost ? "Host" : "Listener"}</span>
+
+            <div style="display:flex; align-items:center; gap:5px; position:relative; z-index:2; flex-shrink:0;">
+              ${isVip ? `<span style="font-size:10px; background:rgba(239,68,68,0.25); color:#ff6b7a; border:1px solid rgba(248,113,113,0.4); padding:2px 6px; border-radius:999px; font-weight:800;">VIP</span>` : ""}
+              ${isHost ? `<span style="font-size:10px; background:rgba(250,204,21,0.2); color:#facc15; border:1px solid rgba(250,204,21,0.38); padding:2px 6px; border-radius:999px; font-weight:800;">HOST</span>` : ""}
+              ${amIHost && !isSelf ? `<span style="font-size:13px; opacity:0.65; padding-left:2px;">⋮</span>` : ""}
+            </div>
           </div>
         `;
       })
       .join("");
-  }
 
-  function updatePartyUI() {
-    if (currentCode) {
-      if (statusDot) {
-        statusDot.style.background = syncWithPartyEnabled ? "#22c55e" : "#f59e0b";
-        statusDot.classList.add("kz-live-dot");
-      }
-      if (btnLabel) {
-        btnLabel.textContent = `${hostDisplayName}'s Party`;
-      }
-      if (setupView) {
-        setupView.style.display = "none";
-        setupView.classList.add("hidden");
-      }
-      if (activeView) {
-        activeView.classList.remove("hidden");
-        activeView.style.display = "flex";
-      }
-      const codeDisplay = document.getElementById("party-room-code-display");
-      const roleBadge = document.getElementById("party-role-badge");
-      if (codeDisplay) codeDisplay.textContent = currentCode;
-      if (roleBadge) {
-        const isHost = myMemberId && myMemberId === hostMemberId;
-        roleBadge.textContent = isHost
-          ? `Host: ${hostDisplayName} · You control the room`
-          : syncWithPartyEnabled
-            ? `Joined ${hostDisplayName}'s Party · Live Synced`
-            : `In ${hostDisplayName}'s Party · Solo Listening`;
-      }
-      renderMembersList();
-    } else {
-      if (statusDot) {
-        statusDot.style.background = "#71717a";
-        statusDot.classList.remove("kz-live-dot");
-      }
-      if (btnLabel) btnLabel.textContent = "Party";
-      if (activeView) {
-        activeView.style.display = "none";
-        activeView.classList.add("hidden");
-      }
-      if (setupView) {
-        setupView.classList.remove("hidden");
-        setupView.style.display = "flex";
-      }
-    }
-  }
-
-  function estimateServerNow() {
-    return Date.now() + clockOffsetMs;
-  }
-
-  function computeExpectedPositionSec(pb) {
-    if (!pb) return 0;
-    const baseMs = Number(pb.positionMs) || 0;
-    if (!pb.isPlaying) return Math.max(0, baseMs / 1000);
-    const nowServer = estimateServerNow();
-    const anchor = Number(pb.anchorServerMs) || nowServer;
-    if (nowServer <= anchor) return Math.max(0, baseMs / 1000);
-    return Math.max(0, (baseMs + (nowServer - anchor)) / 1000);
-  }
-
-  function normalizeIncomingTrack(rawTrack) {
-    if (!rawTrack) return null;
-    const videoId = rawTrack.id || rawTrack.videoId;
-    if (!videoId) return null;
-    return {
-      id: videoId,
-      title: rawTrack.title || "Track",
-      artists: Array.isArray(rawTrack.artists)
-        ? rawTrack.artists
-        : [{ name: rawTrack.artist || "Unknown artist", id: "" }],
-      album: rawTrack.album || null,
-      thumbnail: rawTrack.thumbnail || rawTrack.thumbnailUrl || "",
-      durationSeconds: rawTrack.durationSeconds || Math.floor((rawTrack.durationMs || 0) / 1000)
-    };
-  }
-
-  function applyIncomingPlayback(pb, forceApply = false) {
-    if (!pb || !syncWithPartyEnabled) return;
-    if (!forceApply && (pb.seq || 0) <= lastAppliedPlaybackSeq) return;
-    lastAppliedPlaybackSeq = pb.seq || 0;
-
-    if (!forceApply && Date.now() - lastLocalActionAt < 1800) {
-      return;
-    }
-
-    const rawTrack = pb.track || cachedQueue[pb.queueIndex || 0];
-    const normalizedTrack = normalizeIncomingTrack(rawTrack);
-    if (!normalizedTrack) return;
-
-    const normalizedQueue = cachedQueue.map(normalizeIncomingTrack).filter(Boolean);
-    const positionSec = computeExpectedPositionSec(pb);
-
-    if (typeof window.__kzApplyPartySync === "function") {
-      window.__kzApplyPartySync({
-        track: normalizedTrack,
-        queue: normalizedQueue.length ? normalizedQueue : [normalizedTrack],
-        queueIndex: typeof pb.queueIndex === "number" ? pb.queueIndex : 0,
-        isPlaying: Boolean(pb.isPlaying),
-        positionSec
+    if (amIHost) {
+      listEl.querySelectorAll("[data-member-idx]").forEach((row) => {
+        row.onclick = () => {
+          const target = rawMembers[Number(row.dataset.memberIdx)];
+          if (target) openHostMemberActionMenu(target);
+        };
       });
     }
+
+    updateBrowserTabTitle(rawMembers);
+    syncTopbarPartyPill(rawMembers.length);
   }
 
-  function connectWebSocket(code, token) {
-    if (ws) {
-      try { ws.close(); } catch {}
-      ws = null;
+  // --- Connect / Create / Join Party via WebSocket ---
+  function connectPartySocket(mode, requestedRoomCode = "") {
+    if (partyState.ws) {
+      try {
+        partyState.ws.close();
+      } catch {}
+      partyState.ws = null;
     }
 
-    ws = new WebSocket(`${PARTY_WS_BASE}/ws/parties/${encodeURIComponent(code)}`, ["bitchord.v1"]);
+    partyState.manualLeave = false;
+    const { name, photoURL } = getCurrentUserIdentity();
+    const ws = new WebSocket(`${WS_BASE}/ws/party`);
+    partyState.ws = ws;
+    window.kzPartyWs = ws;
 
     ws.onopen = () => {
-      ws.send(JSON.stringify({ type: "auth", token }));
-      ws.send(JSON.stringify({ type: "ping", clientMs: Date.now() }));
-      clearInterval(pingTimer);
-      pingTimer = setInterval(() => {
-        if (ws && ws.readyState === 1) {
-          ws.send(JSON.stringify({ type: "ping", clientMs: Date.now() }));
-        }
-      }, 8000);
+      if (mode === "create") {
+        ws.send(JSON.stringify({ type: "create", name, photoURL }));
+      } else {
+        ws.send(
+          JSON.stringify({
+            type: "join",
+            roomId: requestedRoomCode.trim().toUpperCase(),
+            name,
+            photoURL
+          })
+        );
+      }
     };
 
-    ws.onmessage = (ev) => {
-      let msg;
+    ws.onmessage = (event) => {
+      let msg = null;
       try {
-        msg = JSON.parse(ev.data);
+        msg = JSON.parse(event.data);
       } catch {
         return;
       }
+      if (!msg || typeof msg !== "object") return;
 
-      if (msg.type === "pong" && typeof msg.clientMs === "number" && typeof msg.serverMs === "number") {
-        const rtt = Date.now() - msg.clientMs;
-        clockOffsetMs = msg.serverMs - (msg.clientMs + rtt / 2);
-        return;
+      if (msg.clientId) {
+        partyState.myClientId = msg.clientId;
       }
 
-      if (msg.type === "welcome" && msg.party) {
-        hostMemberId = msg.party.hostId;
-        resolveHostNameFromMembers(msg.party.members, hostMemberId);
-        if (Array.isArray(msg.party.queue)) {
-          cachedQueue = msg.party.queue;
-          lastAppliedQueueSeq = msg.party.queueSeq || 0;
+      if (msg.type === "party_state" || msg.type === "joined" || msg.type === "created") {
+        partyState.roomId = msg.roomId || partyState.roomId;
+        partyState.hostId = msg.hostId || partyState.hostId;
+        if (typeof msg.canControl === "boolean") {
+          partyState.myCanControl = msg.canControl;
+        } else if (Array.isArray(msg.members) && partyState.myClientId) {
+          const me = msg.members.find((m) => m.id === partyState.myClientId);
+          if (me) partyState.myCanControl = me.canControl !== false;
         }
-        if (msg.party.playback && myMemberId !== hostMemberId) {
-          applyIncomingPlayback(msg.party.playback, true);
-        } else if (msg.party.playback) {
-          lastAppliedPlaybackSeq = msg.party.playback.seq || 0;
-        }
-        updatePartyUI();
-        return;
-      }
 
-      if (msg.type === "members") {
-        hostMemberId = msg.hostId || hostMemberId;
-        resolveHostNameFromMembers(msg.members, hostMemberId);
-        updatePartyUI();
-        return;
-      }
+        // If host just created room and already has a track playing, broadcast it to room
+        if (msg.type === "created" && typeof window.__kzGetCurrentTrack === "function") {
+          const curTrack = window.__kzGetCurrentTrack();
+          if (curTrack) {
+            window.kzSendPartyControl({
+              action: "setQueue",
+              track: {
+                ...curTrack,
+                videoId: curTrack.id,
+                thumbnailUrl: curTrack.thumbnail || curTrack.thumbnailUrl || ""
+              },
+              isPlaying: true,
+              positionMs: 0
+            });
+          }
+        }
 
-      if (msg.type === "queue") {
-        if ((msg.queueSeq || 0) >= lastAppliedQueueSeq) {
-          lastAppliedQueueSeq = msg.queueSeq || 0;
-          cachedQueue = Array.isArray(msg.queue) ? msg.queue : [];
-        }
-        return;
-      }
+        updatePartyUIState();
+        renderPartyMembers(msg.members);
 
-      if (msg.type === "state" && msg.playback) {
-        if (msg.hostId) hostMemberId = msg.hostId;
-        if (msg.actorId && myMemberId && msg.actorId === myMemberId) {
-          lastAppliedPlaybackSeq = Math.max(lastAppliedPlaybackSeq, msg.playback.seq || 0);
-          return;
+        // Apply continuous room playback sync if toggle is enabled
+        const syncToggle = document.getElementById("party-sync-toggle");
+        const shouldSync = !syncToggle || syncToggle.checked;
+        if (shouldSync && msg.playback && msg.playback.track && typeof window.__kzApplyPartySync === "function") {
+          partyState.lastPlayback = msg.playback;
+          const elapsedSec =
+            msg.playback.isPlaying && msg.playback.updatedAt
+              ? (Date.now() - msg.playback.updatedAt) / 1000
+              : 0;
+          const basePosSec = (msg.playback.positionMs || 0) / 1000;
+          window.__kzApplyPartySync({
+            ...msg.playback,
+            positionSec: basePosSec + Math.max(0, elapsedSec)
+          });
         }
-        if ((msg.playback.queueSeq || 0) > lastAppliedQueueSeq && ws?.readyState === 1) {
-          ws.send(JSON.stringify({ type: "syncQueue" }));
-        }
-        applyIncomingPlayback(msg.playback, false);
+      } else if (msg.type === "control_permission") {
+        partyState.myCanControl = Boolean(msg.canControl);
+        updatePartyUIState();
+        showPartyToast(
+          partyState.myCanControl
+            ? "Party Leader enabled your playback control"
+            : "Party Leader disabled your playback control"
+        );
+      } else if (msg.type === "kicked") {
+        showPartyToast(msg.reason || "Party Leader removed you from the party");
+        leavePartyRoom(true);
+      } else if (msg.type === "error") {
+        showPartyToast(msg.message || "Party sync error");
       }
     };
 
     ws.onclose = () => {
-      clearInterval(pingTimer);
+      if (!partyState.manualLeave && partyState.roomId) {
+        clearTimeout(partyState.reconnectTimer);
+        partyState.reconnectTimer = setTimeout(() => {
+          connectPartySocket("join", partyState.roomId);
+        }, 3000);
+      }
     };
   }
 
-  window.kzSendPartyControl = function (payload) {
-    if (!syncWithPartyEnabled) return;
-    lastLocalActionAt = Date.now();
-    if (!ws || ws.readyState !== 1 || !currentCode) return;
-    ws.send(JSON.stringify(payload));
+  function leavePartyRoom(skipSocketClose = false) {
+    partyState.manualLeave = true;
+    clearTimeout(partyState.reconnectTimer);
+    if (!skipSocketClose && partyState.ws) {
+      try {
+        partyState.ws.send(JSON.stringify({ type: "leave", roomId: partyState.roomId }));
+        partyState.ws.close();
+      } catch {}
+    }
+    partyState.ws = null;
+    window.kzPartyWs = null;
+    partyState.roomId = null;
+    partyState.hostId = null;
+    partyState.myCanControl = true;
+    partyState.members = [];
+    partyState.lastPlayback = null;
+
+    updatePartyUIState();
+    updateBrowserTabTitle([]);
+    syncTopbarPartyPill(0);
+  }
+
+  // --- Global Hook Used by app.js to Broadcast Play / Pause / Seek / Track Changes ---
+  window.kzSendPartyControl = function (controlPayload) {
+    if (!partyState.roomId || !partyState.ws || partyState.ws.readyState !== WebSocket.OPEN) {
+      return;
+    }
+    if (partyState.myCanControl === false) {
+      return; // Host disabled control for this listener
+    }
+    partyState.ws.send(
+      JSON.stringify({
+        type: "control",
+        roomId: partyState.roomId,
+        data: controlPayload
+      })
+    );
   };
 
-  async function createParty() {
-    if (typeof window.__kzUnlockMobileAudio === "function") {
-      window.__kzUnlockMobileAudio();
+  // --- Keep WebSocket Alive Every 20s While in a Party ---
+  setInterval(() => {
+    if (partyState.roomId && partyState.ws && partyState.ws.readyState === WebSocket.OPEN) {
+      partyState.ws.send(JSON.stringify({ type: "ping", roomId: partyState.roomId }));
     }
-    const createBtn = document.getElementById("party-create-btn");
-    if (createBtn) {
-      createBtn.disabled = true;
-      createBtn.textContent = "Creating Party...";
-    }
+  }, 20000);
 
-    try {
-      const myName = getUserDisplayName();
-      const initialTrack = window.__kzGetCurrentTrack ? window.__kzGetCurrentTrack() : null;
-      const queue = initialTrack
-        ? [
-            {
-              ...initialTrack,
-              videoId: initialTrack.id,
-              artist: initialTrack.artists?.map((a) => a.name).join(", ") || "Unknown artist",
-              thumbnailUrl: initialTrack.thumbnail || "",
-              durationMs: (initialTrack.durationSeconds || 0) * 1000
-            }
-          ]
-        : [];
-
-      const res = await fetch(`${PARTY_API_BASE}/api/parties`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          deviceId,
-          name: myName,
-          displayName: myName,
-          queue,
-          queueIndex: 0
-        })
-      });
-
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Failed to create party");
-
-      currentCode = data.code;
-      memberToken = data.token;
-      myMemberId = data.memberId || data.you?.id;
-      hostMemberId = data.party?.hostId || myMemberId;
-      hostDisplayName = myName;
-      currentMembers = data.party?.members || [];
-      syncWithPartyEnabled = true;
-      if (syncToggle) syncToggle.checked = true;
-      lastAppliedPlaybackSeq = 0;
-
-      connectWebSocket(currentCode, memberToken);
-      updatePartyUI();
-    } catch (err) {
-      alert(`Party create error: ${err.message}`);
-    } finally {
-      if (createBtn) {
-        createBtn.disabled = false;
-        createBtn.textContent = "+ Create New Party";
-      }
-    }
-  }
-
-  async function joinParty(rawCode) {
-    if (typeof window.__kzUnlockMobileAudio === "function") {
-      window.__kzUnlockMobileAudio();
-    }
-
-    const code = normalizeCode(rawCode);
-    if (!code) return;
-
-    try {
-      const myName = getUserDisplayName();
-      const res = await fetch(`${PARTY_API_BASE}/api/parties/${encodeURIComponent(code)}/join`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          deviceId,
-          name: myName,
-          displayName: myName
-        })
-      });
-
-      const data = await res.json();
-      if (!res.ok) {
-        alert(`Room "${code}" nahi mila (${data.error || "Invalid code"}).`);
-        return;
-      }
-
-      currentCode = data.code;
-      memberToken = data.token;
-      myMemberId = data.memberId || data.you?.id;
-      hostMemberId = data.party?.hostId || "";
-      resolveHostNameFromMembers(data.party?.members, hostMemberId);
-      syncWithPartyEnabled = true;
-      if (syncToggle) syncToggle.checked = true;
-      lastAppliedPlaybackSeq = 0;
-
-      connectWebSocket(currentCode, memberToken);
-      updatePartyUI();
-      modal?.classList.add("hidden");
-    } catch (err) {
-      alert(`Party join error: ${err.message}`);
-    }
-  }
-
-  async function leaveParty() {
-    if (currentCode && memberToken) {
-      fetch(`${PARTY_API_BASE}/api/parties/${encodeURIComponent(currentCode)}/leave`, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${memberToken}` }
-      }).catch(() => {});
-    }
-    if (ws) {
-      try { ws.close(); } catch {}
-      ws = null;
-    }
-    clearInterval(pingTimer);
-    currentCode = null;
-    memberToken = null;
-    myMemberId = null;
-    hostMemberId = null;
-    hostDisplayName = "Host";
-    currentMembers = [];
-    lastAppliedPlaybackSeq = 0;
-    updatePartyUI();
-  }
-
-  syncToggle?.addEventListener("change", () => {
-    syncWithPartyEnabled = syncToggle.checked;
-    updatePartyUI();
-    if (syncWithPartyEnabled && ws && ws.readyState === 1) {
-      lastAppliedPlaybackSeq = 0;
-      ws.send(JSON.stringify({ type: "syncQueue" }));
-      ws.send(JSON.stringify({ type: "ping", clientMs: Date.now() }));
-    }
-  });
+  // --- UI Event Listeners ---
+  const partyModal = document.getElementById("party-modal");
 
   document.getElementById("party-open-btn")?.addEventListener("click", () => {
-    updatePartyUI();
-    modal?.classList.remove("hidden");
+    document.getElementById("fb-profile-menu")?.classList.add("hidden");
+    updatePartyUIState();
+    partyModal?.classList.remove("hidden");
+  });
+
+  document.getElementById("topbar-party-pill-btn")?.addEventListener("click", () => {
+    document.getElementById("fb-profile-menu")?.classList.add("hidden");
+    updatePartyUIState();
+    partyModal?.classList.remove("hidden");
   });
 
   document.getElementById("party-close-btn")?.addEventListener("click", () => {
-    modal?.classList.add("hidden");
+    partyModal?.classList.add("hidden");
   });
 
-  document.getElementById("party-create-btn")?.addEventListener("click", createParty);
+  document.getElementById("party-create-btn")?.addEventListener("click", () => {
+    if (typeof window.__kzUnlockMobileAudio === "function") window.__kzUnlockMobileAudio();
+    connectPartySocket("create");
+  });
 
   document.getElementById("party-join-form")?.addEventListener("submit", (e) => {
     e.preventDefault();
-    const val = document.getElementById("party-code-input")?.value || "";
-    joinParty(val);
+    const code = document.getElementById("party-code-input")?.value.trim() || "";
+    if (!code) return;
+    if (typeof window.__kzUnlockMobileAudio === "function") window.__kzUnlockMobileAudio();
+    connectPartySocket("join", code);
   });
 
   document.getElementById("party-copy-link-btn")?.addEventListener("click", async () => {
-    if (!currentCode) return;
-    const url = `${window.location.origin}/?party=${encodeURIComponent(currentCode)}`;
-    await navigator.clipboard.writeText(url);
-    const btn = document.getElementById("party-copy-link-btn");
-    if (btn) btn.textContent = `Copied Code: ${currentCode}`;
-    setTimeout(() => {
-      if (btn) btn.textContent = "Copy Invite Link (For Mobile / Friends)";
-    }, 2000);
+    if (!partyState.roomId) return;
+    const url = `${window.location.origin}/?party=${encodeURIComponent(partyState.roomId)}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      showPartyToast(`Invite link copied! Room: ${partyState.roomId}`);
+    } catch {
+      showPartyToast(`Room Code: ${partyState.roomId}`);
+    }
   });
 
-  document.getElementById("party-leave-btn")?.addEventListener("click", leaveParty);
+  document.getElementById("party-leave-btn")?.addEventListener("click", () => {
+    leavePartyRoom(false);
+    showPartyToast("Left Listen Party");
+  });
 
-  const urlPartyCode = new URLSearchParams(window.location.search).get("party");
-  if (urlPartyCode) {
-    joinParty(urlPartyCode);
+  // Auto-join if URL contains ?party=ROOMCODE
+  const urlParams = new URLSearchParams(window.location.search);
+  const inviteCode = urlParams.get("party");
+  if (inviteCode) {
+    setTimeout(() => {
+      partyModal?.classList.remove("hidden");
+      connectPartySocket("join", inviteCode);
+    }, 600);
   }
 })();

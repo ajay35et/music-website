@@ -10,7 +10,7 @@
   localStorage.removeItem("kzcord_cache_home_v1");
   localStorage.removeItem("kzcord_cache_home_v3");
 
-  const API_BASE = window.KZCORD_API_BASE || "[https://music-website-3qz9.onrender.com](https://music-website-3qz9.onrender.com)";
+  const API_BASE = window.KZCORD_API_BASE || "https://music-website-3qz9.onrender.com";
 
   const state = {
     view: "home",
@@ -25,7 +25,11 @@
     speed: 1.0,
     bassDb: 0,
     vocalDb: 0,
-    trebleDb: 0
+    trebleDb: 0,
+    crossfadeSec: 3,
+    quality: "high",
+    lyricsLines: [],
+    lyricsOpen: false
   };
 
   const audio = document.getElementById("audio-player");
@@ -35,7 +39,6 @@
   const searchClearBtn = document.getElementById("topbar-search-clear");
   const suggestionsBox = document.getElementById("topbar-suggestions");
 
-  // --- Show / Hide Search Bar Only on Search View ---
   function setSearchBarVisible(visible) {
     if (!searchWrap) return;
     if (visible) {
@@ -48,7 +51,7 @@
     }
   }
 
-  // --- Web Audio API Equalizer (Bass, Vocal, Treble) + Playback Speed ---
+  // --- Web Audio API Equalizer (Bass, Vocal, Treble) + Crossfade + Speed ---
   let audioCtx = null;
   let bassFilter = null;
   let vocalFilter = null;
@@ -106,10 +109,12 @@
     setTxt("eq-bass-val", `${state.bassDb > 0 ? "+" : ""}${state.bassDb} dB`);
     setTxt("eq-vocal-val", `${state.vocalDb > 0 ? "+" : ""}${state.vocalDb} dB`);
     setTxt("eq-treble-val", `${state.trebleDb > 0 ? "+" : ""}${state.trebleDb} dB`);
+    setTxt("eq-crossfade-val", `${state.crossfadeSec}s`);
     setTxt("eq-speed-val", `${state.speed.toFixed(2).replace(/\.00$/, ".0")}x`);
     setVal("eq-bass-slider", state.bassDb);
     setVal("eq-vocal-slider", state.vocalDb);
     setVal("eq-treble-slider", state.trebleDb);
+    setVal("eq-crossfade-slider", state.crossfadeSec);
     setVal("eq-speed-slider", state.speed);
   }
 
@@ -134,18 +139,20 @@
     state.trebleDb = Number(e.target.value);
     applyEqAndSpeed();
   });
+  document.getElementById("eq-crossfade-slider")?.addEventListener("input", (e) => {
+    state.crossfadeSec = Number(e.target.value);
+    applyEqAndSpeed();
+  });
   document.getElementById("eq-speed-slider")?.addEventListener("input", (e) => {
     state.speed = Number(e.target.value);
     applyEqAndSpeed();
   });
-  document.getElementById("eq-vol-slider")?.addEventListener("input", (e) => {
-    const v = Number(e.target.value);
-    audio.volume = v;
-    const pVol = document.getElementById("player-volume");
-    if (pVol) pVol.value = String(v);
-    const volLabel = document.getElementById("eq-vol-val");
-    if (volLabel) volLabel.textContent = `${Math.round(v * 100)}%`;
-    if (ytPlayer?.setVolume) ytPlayer.setVolume(Math.round(v * 100));
+  document.getElementById("eq-quality-select")?.addEventListener("change", (e) => {
+    state.quality = e.target.value;
+    if (ytPlayer?.setPlaybackQuality) {
+      try { ytPlayer.setPlaybackQuality(state.quality === "saver" ? "small" : "default"); } catch {}
+    }
+    showToast(`Audio quality: ${state.quality === "saver" ? "Data Saver" : "High"}`);
   });
 
   document.querySelectorAll(".eq-preset-btn").forEach((btn) => {
@@ -158,6 +165,152 @@
       else if (p === "lofi") { state.bassDb = 8; state.vocalDb = 1; state.trebleDb = -4; state.speed = 0.85; }
       applyEqAndSpeed();
     });
+  });
+
+  // --- YouTube Playlist Importer Modal ---
+  const ytImportModal = document.getElementById("yt-import-modal");
+  document.getElementById("import-yt-pl-open-btn")?.addEventListener("click", () => {
+    ytImportModal?.classList.remove("hidden");
+    document.getElementById("yt-import-url-input")?.focus();
+  });
+  document.getElementById("yt-import-close-btn")?.addEventListener("click", () => ytImportModal?.classList.add("hidden"));
+  document.getElementById("yt-import-cancel-btn")?.addEventListener("click", () => ytImportModal?.classList.add("hidden"));
+
+  document.getElementById("yt-import-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const raw = document.getElementById("yt-import-url-input")?.value.trim() || "";
+    const match = raw.match(/[?&]list=([a-zA-Z0-9_-]+)/) || (/^[a-zA-Z0-9_-]{10,120}$/.test(raw) ? [null, raw] : null);
+    if (!match || !match[1]) {
+      return showToast("Valid YouTube playlist URL ya ID paste karein");
+    }
+    const submitBtn = document.getElementById("yt-import-submit-btn");
+    if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = "Importing..."; }
+    try {
+      const res = await fetchWithServerMonitor(`${API_BASE}/api/playlist/${encodeURIComponent(match[1])}`);
+      const data = await res.json();
+      const tracks = data.tracks || [];
+      if (!tracks.length) throw new Error("No tracks found in playlist");
+      const pl = {
+        id: "pl_" + Date.now(),
+        name: data.title || "Imported Playlist",
+        sourcePlaylistId: match[1],
+        tracks
+      };
+      state.playlists.unshift(pl);
+      saveState();
+      ytImportModal?.classList.add("hidden");
+      showToast(`Imported "${pl.name}" (${tracks.length} songs)`);
+      renderUserPlaylistView(pl.id);
+    } catch (err) {
+      showToast(`Import failed: ${err.message}`);
+    } finally {
+      if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = "Import Playlist"; }
+    }
+  });
+
+  // --- Live Synced Lyrics (LRCLIB Free API) ---
+  function parseLrcText(lrcRaw) {
+    if (!lrcRaw) return [];
+    const lines = [];
+    for (const row of lrcRaw.split(/\r?\n/)) {
+      const match = row.match(/^\[(\d{2}):(\d{2})(?:\.(\d{2,3}))?\](.*)$/);
+      if (match) {
+        const min = Number(match[1]);
+        const sec = Number(match[2]);
+        const ms = match[3] ? Number(match[3].padEnd(3, "0")) : 0;
+        const text = match[4].trim();
+        if (text) lines.push({ timeSec: min * 60 + sec + ms / 1000, text });
+      }
+    }
+    return lines;
+  }
+
+  async function fetchSyncedLyricsForTrack(track) {
+    const contentEl = document.getElementById("mfp-lyrics-content");
+    if (!track || !contentEl) return;
+    state.lyricsLines = [];
+    contentEl.innerHTML = `<p style="opacity:0.65; font-size:13.5px;">Fetching synced lyrics...</p>`;
+
+    const cleanTitle = String(track.title || "").replace(/\(.*?\)|\[.*?\]/g, "").trim();
+    const artist = artistNames(track).split(",")[0].trim();
+
+    try {
+      const res = await fetch(
+        `https://lrclib.net/api/get?track_name=${encodeURIComponent(cleanTitle)}&artist_name=${encodeURIComponent(artist)}`
+      );
+      if (!res.ok) throw new Error("Not found");
+      const data = await res.json();
+
+      const synced = parseLrcText(data.syncedLyrics);
+      if (synced.length) {
+        state.lyricsLines = synced;
+        contentEl.innerHTML = synced
+          .map((l, idx) => `<div class="kz-lyric-line" data-lyric-idx="${idx}" data-time="${l.timeSec}">${escapeHtml(l.text)}</div>`)
+          .join("");
+        contentEl.querySelectorAll("[data-time]").forEach((el) => {
+          el.onclick = () => {
+            const dur = state.engine === "yt" ? (ytPlayer?.getDuration?.() || 0) : (audio.duration || 0);
+            if (dur > 0) handleSeekInput((Number(el.dataset.time) / dur) * 100);
+          };
+        });
+        return;
+      }
+
+      if (data.plainLyrics) {
+        contentEl.innerHTML = data.plainLyrics
+          .split(/\r?\n/)
+          .filter(Boolean)
+          .map((line) => `<div style="padding:4px 8px; font-size:14px; opacity:0.85;">${escapeHtml(line)}</div>`)
+          .join("");
+        return;
+      }
+      throw new Error("No lyrics");
+    } catch {
+      contentEl.innerHTML = `<p style="opacity:0.6; font-size:13.5px;">Is track ke liye synced lyrics available nahi hain.</p>`;
+    }
+  }
+
+  function syncActiveLyricLine(curSec) {
+    if (!state.lyricsOpen || !state.lyricsLines.length) return;
+    let activeIdx = -1;
+    for (let i = 0; i < state.lyricsLines.length; i++) {
+      if (curSec >= state.lyricsLines[i].timeSec) activeIdx = i;
+      else break;
+    }
+    const contentEl = document.getElementById("mfp-lyrics-content");
+    if (!contentEl) return;
+    contentEl.querySelectorAll(".kz-lyric-line").forEach((el, idx) => {
+      const isAct = idx === activeIdx;
+      if (el.classList.contains("active") !== isAct) {
+        el.classList.toggle("active", isAct);
+        if (isAct) el.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+    });
+  }
+
+  document.getElementById("mfp-lyrics-toggle-btn")?.addEventListener("click", () => {
+    state.lyricsOpen = !state.lyricsOpen;
+    const artBox = document.getElementById("mfp-art-container");
+    const lyricsBox = document.getElementById("mfp-lyrics-box");
+    const btn = document.getElementById("mfp-lyrics-toggle-btn");
+
+    if (state.lyricsOpen) {
+      if (artBox) artBox.style.display = "none";
+      if (lyricsBox) {
+        lyricsBox.classList.remove("hidden");
+        lyricsBox.style.display = "block";
+      }
+      if (btn) btn.style.background = "rgba(225,29,46,0.28)";
+      const curTrack = state.queue[state.currentIndex];
+      if (curTrack && !state.lyricsLines.length) fetchSyncedLyricsForTrack(curTrack);
+    } else {
+      if (lyricsBox) {
+        lyricsBox.style.display = "none";
+        lyricsBox.classList.add("hidden");
+      }
+      if (artBox) artBox.style.display = "flex";
+      if (btn) btn.style.background = "transparent";
+    }
   });
 
   // --- Full-Screen Player Open / Close ---
@@ -319,9 +472,9 @@
           if (typeof prevReady === "function") prevReady();
           createInstance();
         };
-        if (!document.querySelector('script[src*="[youtube.com/iframe_api](https://youtube.com/iframe_api)"]')) {
+        if (!document.querySelector('script[src*="youtube.com/iframe_api"]')) {
           const tag = document.createElement("script");
-          tag.src = "[https://www.youtube.com/iframe_api](https://www.youtube.com/iframe_api)";
+          tag.src = "https://www.youtube.com/iframe_api";
           document.head.appendChild(tag);
         }
       }
@@ -334,7 +487,7 @@
     ytProgressTimer = setInterval(() => {
       if (state.engine !== "yt" || !ytPlayer?.getCurrentTime) return;
       updateProgressUI(ytPlayer.getCurrentTime() || 0, ytPlayer.getDuration() || 0);
-    }, 400);
+    }, 350);
   }
 
   function stopYtTicker() {
@@ -353,9 +506,80 @@
     if (player.setPlaybackRate) {
       try { player.setPlaybackRate(state.speed); } catch {}
     }
-    player.loadVideoById(videoId);
+    player.loadVideoById({
+      videoId,
+      suggestedQuality: state.quality === "saver" ? "small" : "default"
+    });
     player.playVideo();
     syncPlayPauseIcons(true);
+  }
+
+  // --- Mobile Lock-Screen & Bluetooth Controls (Media Session API) ---
+  function setupMediaSession(track) {
+    if (!("mediaSession" in navigator) || !track) return;
+    const thumb = track.thumbnail || track.thumbnailUrl || "";
+    const artwork = thumb
+      ? [
+          { src: thumb, sizes: "96x96", type: "image/jpeg" },
+          { src: thumb, sizes: "256x256", type: "image/jpeg" },
+          { src: thumb, sizes: "512x512", type: "image/jpeg" }
+        ]
+      : [];
+
+    try {
+      navigator.mediaSession.metadata = new MediaMetadata({
+        title: track.title || "KZCORD Track",
+        artist: artistNames(track),
+        album: track.album?.name || "KZCORD",
+        artwork
+      });
+
+      navigator.mediaSession.setActionHandler("play", () => {
+        if (state.engine === "yt" && ytPlayer?.playVideo) {
+          ytPlayer.playVideo();
+          syncPlayPauseIcons(true);
+          broadcastCurrentPlayPause(true);
+        } else if (audio.paused) {
+          audio.play().then(() => {
+            syncPlayPauseIcons(true);
+            broadcastCurrentPlayPause(true);
+          }).catch(() => {});
+        }
+      });
+
+      navigator.mediaSession.setActionHandler("pause", () => {
+        if (state.engine === "yt" && ytPlayer?.pauseVideo) {
+          ytPlayer.pauseVideo();
+          syncPlayPauseIcons(false);
+          broadcastCurrentPlayPause(false);
+        } else if (!audio.paused) {
+          audio.pause();
+          syncPlayPauseIcons(false);
+          broadcastCurrentPlayPause(false);
+        }
+      });
+
+      navigator.mediaSession.setActionHandler("previoustrack", () => playPrev());
+      navigator.mediaSession.setActionHandler("nexttrack", () => playNext());
+
+      navigator.mediaSession.setActionHandler("seekto", (details) => {
+        if (typeof details.seekTime !== "number") return;
+        const dur = state.engine === "yt" ? (ytPlayer?.getDuration?.() || 0) : (audio.duration || 0);
+        if (dur > 0) handleSeekInput((details.seekTime / dur) * 100);
+      });
+    } catch {}
+  }
+
+  function updateMediaSessionPosition(cur, dur) {
+    if (!("mediaSession" in navigator) || !navigator.mediaSession.setPositionState) return;
+    if (!Number.isFinite(dur) || dur <= 0) return;
+    try {
+      navigator.mediaSession.setPositionState({
+        duration: dur,
+        playbackRate: state.speed || 1,
+        position: Math.min(Math.max(0, cur || 0), dur)
+      });
+    } catch {}
   }
 
   // --- Storage & UI Helpers ---
@@ -422,6 +646,7 @@
       return showToast("Already in playlist");
     }
     pl.tracks.push(song);
+    pl.modified = true;
     saveState();
     showToast(`Added to ${pl.name}`);
   }
@@ -436,6 +661,19 @@
     renderUserPlaylistView(pl.id);
   }
 
+  function buildYouTubeShareUrl(pl) {
+    if (!pl) return "";
+    if (pl.sourcePlaylistId && !pl.modified) {
+      return `https://music.youtube.com/playlist?list=${encodeURIComponent(pl.sourcePlaylistId)}`;
+    }
+    const ids = (pl.tracks || [])
+      .map((t) => t.id)
+      .filter(Boolean)
+      .slice(0, 50);
+    if (!ids.length) return "";
+    return `https://www.youtube.com/watch_videos?video_ids=${encodeURIComponent(ids.join(","))}`;
+  }
+
   function renderSidebar() {
     const countEl = document.getElementById("sidebar-liked-count");
     if (countEl) countEl.textContent = String(state.likedSongs.length);
@@ -444,7 +682,7 @@
     if (!listEl) return;
 
     if (!state.playlists.length) {
-      listEl.innerHTML = `<div style="padding: 10px 12px; font-size: 12.5px; opacity: 0.6;">No playlists yet. Click "+ New playlist" above.</div>`;
+      listEl.innerHTML = `<div style="padding: 10px 12px; font-size: 12.5px; opacity: 0.6;">No playlists yet. Click "+ New" above.</div>`;
       return;
     }
 
@@ -555,6 +793,7 @@
     saveState();
     updateNowPlayingUI(track);
     renderQueue();
+    fetchSyncedLyricsForTrack(track);
 
     if (!isApplyingRemotePartySync && typeof window.kzSendPartyControl === "function") {
       window.kzSendPartyControl({
@@ -587,17 +826,35 @@
       playViaYtFallback(track.id);
     };
 
+    const targetVol = Number(document.getElementById("player-volume")?.value || 0.85);
     audio.onerror = triggerFallback;
     audio.pause();
     audio.playbackRate = state.speed;
     audio.src = streamUrl;
     audio.load();
 
+    if (state.crossfadeSec > 0) {
+      audio.volume = 0.05;
+    } else {
+      audio.volume = targetVol;
+    }
+
     try {
       await audio.play();
       syncPlayPauseIcons(true);
       hideMobileUnmuteBar();
+      if (state.crossfadeSec > 0) {
+        const steps = 12;
+        const stepMs = Math.min(2500, state.crossfadeSec * 600) / steps;
+        let curStep = 0;
+        const fadeTimer = setInterval(() => {
+          curStep += 1;
+          audio.volume = Math.min(targetVol, (targetVol * curStep) / steps);
+          if (curStep >= steps) clearInterval(fadeTimer);
+        }, stepMs);
+      }
     } catch {
+      audio.volume = targetVol;
       triggerFallback();
     }
   }
@@ -634,93 +891,9 @@
     if (likeBtn) likeBtn.disabled = false;
     if (mLikeBtn) mLikeBtn.disabled = false;
     updatePlayerLikeUI();
-  }
-  
-// --- Mobile Lock-Screen & Bluetooth Controls (Media Session API) ---
-  function setupMediaSession(track) {
-    if (!("mediaSession" in navigator) || !track) return;
-
-    const thumb = track.thumbnail || track.thumbnailUrl || "";
-    const artwork = thumb
-      ? [
-          { src: thumb, sizes: "96x96", type: "image/jpeg" },
-          { src: thumb, sizes: "256x256", type: "image/jpeg" },
-          { src: thumb, sizes: "512x512", type: "image/jpeg" }
-        ]
-      : [];
-
-    try {
-      navigator.mediaSession.metadata = new MediaMetadata({
-        title: track.title || "KZCORD Track",
-        artist: artistNames(track),
-        album: track.album?.name || "KZCORD",
-        artwork
-      });
-
-      navigator.mediaSession.setActionHandler("play", () => {
-        if (state.engine === "yt" && ytPlayer?.playVideo) {
-          ytPlayer.playVideo();
-          syncPlayPauseIcons(true);
-          broadcastCurrentPlayPause(true);
-        } else if (audio.paused) {
-          audio.play().then(() => {
-            syncPlayPauseIcons(true);
-            broadcastCurrentPlayPause(true);
-          }).catch(() => {});
-        }
-      });
-
-      navigator.mediaSession.setActionHandler("pause", () => {
-        if (state.engine === "yt" && ytPlayer?.pauseVideo) {
-          ytPlayer.pauseVideo();
-          syncPlayPauseIcons(false);
-          broadcastCurrentPlayPause(false);
-        } else if (!audio.paused) {
-          audio.pause();
-          syncPlayPauseIcons(false);
-          broadcastCurrentPlayPause(false);
-        }
-      });
-
-      navigator.mediaSession.setActionHandler("previoustrack", () => playPrev());
-      navigator.mediaSession.setActionHandler("nexttrack", () => playNext());
-
-      navigator.mediaSession.setActionHandler("seekto", (details) => {
-        if (typeof details.seekTime !== "number") return;
-        const dur = state.engine === "yt" ? (ytPlayer?.getDuration?.() || 0) : (audio.duration || 0);
-        if (dur > 0) {
-          handleSeekInput((details.seekTime / dur) * 100);
-        }
-      });
-
-      navigator.mediaSession.setActionHandler("seekbackward", (details) => {
-        const skip = details.seekOffset || 10;
-        const cur = state.engine === "yt" ? (ytPlayer?.getCurrentTime?.() || 0) : (audio.currentTime || 0);
-        const dur = state.engine === "yt" ? (ytPlayer?.getDuration?.() || 0) : (audio.duration || 0);
-        if (dur > 0) handleSeekInput((Math.max(0, cur - skip) / dur) * 100);
-      });
-
-      navigator.mediaSession.setActionHandler("seekforward", (details) => {
-        const skip = details.seekOffset || 10;
-        const cur = state.engine === "yt" ? (ytPlayer?.getCurrentTime?.() || 0) : (audio.currentTime || 0);
-        const dur = state.engine === "yt" ? (ytPlayer?.getDuration?.() || 0) : (audio.duration || 0);
-        if (dur > 0) handleSeekInput((Math.min(dur, cur + skip) / dur) * 100);
-      });
-    } catch {}
+    setupMediaSession(track);
   }
 
-  function updateMediaSessionPosition(cur, dur) {
-    if (!("mediaSession" in navigator) || !navigator.mediaSession.setPositionState) return;
-    if (!Number.isFinite(dur) || dur <= 0) return;
-    try {
-      navigator.mediaSession.setPositionState({
-        duration: dur,
-        playbackRate: state.speed || 1,
-        position: Math.min(Math.max(0, cur || 0), dur)
-      });
-    } catch {}
-  }
-  
   function updatePlayerLikeUI() {
     const track = state.queue[state.currentIndex];
     const liked = track ? isLiked(track.id) : false;
@@ -742,6 +915,13 @@
       if (p1) p1.classList.toggle("hidden", isPlaying);
       if (p2) p2.classList.toggle("hidden", !isPlaying);
     });
+
+    const viz = document.getElementById("mfp-visualizer-bars");
+    if (viz) viz.classList.toggle("paused", !isPlaying);
+
+    if ("mediaSession" in navigator) {
+      navigator.mediaSession.playbackState = isPlaying ? "playing" : "paused";
+    }
   }
 
   function updateProgressUI(cur, dur) {
@@ -758,6 +938,9 @@
 
     const miniFill = document.getElementById("mobile-mini-progress-fill");
     if (miniFill) miniFill.style.width = `${pct}%`;
+
+    updateMediaSessionPosition(cur, dur);
+    syncActiveLyricLine(cur);
   }
 
   function renderQueue() {
@@ -795,12 +978,10 @@
     `;
   }
 
-  // --- Home Order: 1. New Songs & Albums -> 2. Recently Played -> 3. Suggestions ---
   function paintHomeSongs(newSongs, albums = [], suggestedSongs = []) {
     if (state.view !== "home") return;
     let html = `<div class="kz-anim-in" style="padding: 16px 20px;">`;
 
-    // 1. TOP: New Songs & Albums
     if (albums.length) {
       html += `<h2 style="margin-bottom:12px;">New & Featured Albums</h2>
         <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(155px, 1fr)); gap:14px; margin-bottom:24px;">
@@ -814,7 +995,6 @@
         .map((s) => songRowHtml(s))
         .join("")}</div>`;
 
-    // 2. MIDDLE: Recently Played Songs
     if (state.recentSongs.length) {
       html += `<h2 style="margin-bottom:12px;">Recently Played</h2>
         <div id="home-recent-list" style="margin-bottom:26px;">${state.recentSongs
@@ -823,7 +1003,6 @@
           .join("")}</div>`;
     }
 
-    // 3. BOTTOM: Suggestions For You
     const finalSuggestions = suggestedSongs.length ? suggestedSongs : newSongs.slice(8);
     if (finalSuggestions.length) {
       html += `<h2 style="margin-bottom:12px;">Suggested For You</h2>
@@ -1072,7 +1251,12 @@
       `;
       document.getElementById("import-remote-pl-btn")?.addEventListener("click", () => {
         if (!tracks.length) return;
-        const pl = { id: "pl_" + Date.now(), name: data.title || "Imported Playlist", tracks: [...tracks] };
+        const pl = {
+          id: "pl_" + Date.now(),
+          name: data.title || "Imported Playlist",
+          sourcePlaylistId: id,
+          tracks: [...tracks]
+        };
         state.playlists.unshift(pl);
         saveState();
         showToast(`Saved "${pl.name}" (${tracks.length} songs)`);
@@ -1111,9 +1295,17 @@
 
     viewRoot.innerHTML = `
       <div class="kz-anim-in" style="padding:16px 20px;">
-        <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:14px;">
+        <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; margin-bottom:14px;">
           <h2>${escapeHtml(pl.name)} (${pl.tracks.length})</h2>
-          <button type="button" id="delete-pl-btn" class="btn-ghost-sm" style="color:#e11d2e;">Delete Playlist</button>
+          <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+            <button type="button" id="share-yt-pl-btn" class="btn-primary" style="font-size:12.5px; padding:7px 14px;">
+              Share on YouTube
+            </button>
+            <button type="button" id="open-yt-pl-btn" class="btn-secondary" style="font-size:12.5px; padding:7px 14px;">
+              Open in YT
+            </button>
+            <button type="button" id="delete-pl-btn" class="btn-ghost-sm" style="color:#e11d2e;">Delete</button>
+          </div>
         </div>
         <div id="user-pl-tracks">
           ${
@@ -1124,6 +1316,31 @@
         </div>
       </div>
     `;
+
+    document.getElementById("share-yt-pl-btn").onclick = async () => {
+      const ytUrl = buildYouTubeShareUrl(pl);
+      if (!ytUrl) return showToast("Playlist khali hai, pehle gaane add karein");
+
+      if (navigator.share) {
+        try {
+          await navigator.share({
+            title: `${pl.name} - KZCORD Playlist`,
+            text: `Listen to my playlist "${pl.name}" on YouTube:`,
+            url: ytUrl
+          });
+          return;
+        } catch {}
+      }
+
+      await navigator.clipboard.writeText(ytUrl);
+      showToast("YouTube Playlist link copied! Ab kahin bhi paste karke share karein.");
+    };
+
+    document.getElementById("open-yt-pl-btn").onclick = () => {
+      const ytUrl = buildYouTubeShareUrl(pl);
+      if (!ytUrl) return showToast("Playlist khali hai");
+      window.open(ytUrl, "_blank", "noopener,noreferrer");
+    };
 
     document.getElementById("delete-pl-btn").onclick = () => {
       state.playlists = state.playlists.filter((p) => p.id !== pl.id);
@@ -1370,10 +1587,6 @@
   volSlider.oninput = () => {
     const v = Number(volSlider.value);
     audio.volume = v;
-    const eqVol = document.getElementById("eq-vol-slider");
-    if (eqVol) eqVol.value = String(v);
-    const eqVolLbl = document.getElementById("eq-vol-val");
-    if (eqVolLbl) eqVolLbl.textContent = `${Math.round(v * 100)}%`;
     if (ytPlayer?.setVolume) ytPlayer.setVolume(Math.round(v * 100));
   };
 

@@ -3,14 +3,14 @@
     liked: "kzcord_liked_songs_v1",
     playlists: "kzcord_playlists_v1",
     recent: "kzcord_recent_songs_v1",
-    homeCache: "kzcord_cache_home_v3",
-    searchCachePrefix: "kzcord_cache_search_v3_"
+    homeCache: "kzcord_cache_home_v4",
+    searchCachePrefix: "kzcord_cache_search_v4_"
   };
 
-  // Clear old album-less cache keys automatically
   localStorage.removeItem("kzcord_cache_home_v1");
+  localStorage.removeItem("kzcord_cache_home_v3");
 
-  const API_BASE = window.KZCORD_API_BASE || "https://music-website-3qz9.onrender.com";
+  const API_BASE = window.KZCORD_API_BASE || "[https://music-website-3qz9.onrender.com](https://music-website-3qz9.onrender.com)";
 
   const state = {
     view: "home",
@@ -21,16 +21,146 @@
     currentIndex: -1,
     shuffle: false,
     repeat: "off",
-    engine: "html5"
+    engine: "html5",
+    speed: 1.0,
+    bassDb: 0,
+    vocalDb: 0,
+    trebleDb: 0
   };
 
   const audio = document.getElementById("audio-player");
   const viewRoot = document.getElementById("view-root");
+  const searchWrap = document.getElementById("topbar-search-wrap");
   const searchInput = document.getElementById("topbar-search-input");
   const searchClearBtn = document.getElementById("topbar-search-clear");
   const suggestionsBox = document.getElementById("topbar-suggestions");
 
-  // --- Full-Screen Player Open / Close (PC & Mobile) ---
+  // --- Show / Hide Search Bar Only on Search View ---
+  function setSearchBarVisible(visible) {
+    if (!searchWrap) return;
+    if (visible) {
+      searchWrap.classList.remove("hidden");
+      searchWrap.style.display = "block";
+    } else {
+      searchWrap.style.display = "none";
+      searchWrap.classList.add("hidden");
+      suggestionsBox?.classList.add("hidden");
+    }
+  }
+
+  // --- Web Audio API Equalizer (Bass, Vocal, Treble) + Playback Speed ---
+  let audioCtx = null;
+  let bassFilter = null;
+  let vocalFilter = null;
+  let trebleFilter = null;
+  let eqConnected = false;
+
+  function initWebAudioEq() {
+    if (eqConnected || !audio) return;
+    try {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return;
+      audioCtx = new AudioCtx();
+      const source = audioCtx.createMediaElementSource(audio);
+
+      bassFilter = audioCtx.createBiquadFilter();
+      bassFilter.type = "lowshelf";
+      bassFilter.frequency.value = 140;
+      bassFilter.gain.value = state.bassDb;
+
+      vocalFilter = audioCtx.createBiquadFilter();
+      vocalFilter.type = "peaking";
+      vocalFilter.frequency.value = 1800;
+      vocalFilter.Q.value = 1.1;
+      vocalFilter.gain.value = state.vocalDb;
+
+      trebleFilter = audioCtx.createBiquadFilter();
+      trebleFilter.type = "highshelf";
+      trebleFilter.frequency.value = 6500;
+      trebleFilter.gain.value = state.trebleDb;
+
+      source.connect(bassFilter);
+      bassFilter.connect(vocalFilter);
+      vocalFilter.connect(trebleFilter);
+      trebleFilter.connect(audioCtx.destination);
+      eqConnected = true;
+    } catch {}
+  }
+
+  function applyEqAndSpeed() {
+    if (audioCtx && audioCtx.state === "suspended") {
+      audioCtx.resume().catch(() => {});
+    }
+    if (bassFilter) bassFilter.gain.value = state.bassDb;
+    if (vocalFilter) vocalFilter.gain.value = state.vocalDb;
+    if (trebleFilter) trebleFilter.gain.value = state.trebleDb;
+
+    if (audio) audio.playbackRate = state.speed;
+    if (ytPlayer?.setPlaybackRate) {
+      try { ytPlayer.setPlaybackRate(state.speed); } catch {}
+    }
+
+    const setTxt = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+    const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = String(v); };
+
+    setTxt("eq-bass-val", `${state.bassDb > 0 ? "+" : ""}${state.bassDb} dB`);
+    setTxt("eq-vocal-val", `${state.vocalDb > 0 ? "+" : ""}${state.vocalDb} dB`);
+    setTxt("eq-treble-val", `${state.trebleDb > 0 ? "+" : ""}${state.trebleDb} dB`);
+    setTxt("eq-speed-val", `${state.speed.toFixed(2).replace(/\.00$/, ".0")}x`);
+    setVal("eq-bass-slider", state.bassDb);
+    setVal("eq-vocal-slider", state.vocalDb);
+    setVal("eq-treble-slider", state.trebleDb);
+    setVal("eq-speed-slider", state.speed);
+  }
+
+  const eqModal = document.getElementById("eq-modal");
+  document.getElementById("eq-open-btn")?.addEventListener("click", () => eqModal?.classList.remove("hidden"));
+  document.getElementById("player-eq-btn")?.addEventListener("click", () => eqModal?.classList.remove("hidden"));
+  document.getElementById("mfp-eq-btn")?.addEventListener("click", () => eqModal?.classList.remove("hidden"));
+  document.getElementById("eq-close-btn")?.addEventListener("click", () => eqModal?.classList.add("hidden"));
+
+  document.getElementById("eq-bass-slider")?.addEventListener("input", (e) => {
+    initWebAudioEq();
+    state.bassDb = Number(e.target.value);
+    applyEqAndSpeed();
+  });
+  document.getElementById("eq-vocal-slider")?.addEventListener("input", (e) => {
+    initWebAudioEq();
+    state.vocalDb = Number(e.target.value);
+    applyEqAndSpeed();
+  });
+  document.getElementById("eq-treble-slider")?.addEventListener("input", (e) => {
+    initWebAudioEq();
+    state.trebleDb = Number(e.target.value);
+    applyEqAndSpeed();
+  });
+  document.getElementById("eq-speed-slider")?.addEventListener("input", (e) => {
+    state.speed = Number(e.target.value);
+    applyEqAndSpeed();
+  });
+  document.getElementById("eq-vol-slider")?.addEventListener("input", (e) => {
+    const v = Number(e.target.value);
+    audio.volume = v;
+    const pVol = document.getElementById("player-volume");
+    if (pVol) pVol.value = String(v);
+    const volLabel = document.getElementById("eq-vol-val");
+    if (volLabel) volLabel.textContent = `${Math.round(v * 100)}%`;
+    if (ytPlayer?.setVolume) ytPlayer.setVolume(Math.round(v * 100));
+  });
+
+  document.querySelectorAll(".eq-preset-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      initWebAudioEq();
+      const p = btn.dataset.preset;
+      if (p === "flat") { state.bassDb = 0; state.vocalDb = 0; state.trebleDb = 0; state.speed = 1.0; }
+      else if (p === "bass") { state.bassDb = 9; state.vocalDb = -1; state.trebleDb = 2; }
+      else if (p === "vocal") { state.bassDb = -2; state.vocalDb = 7; state.trebleDb = 3; }
+      else if (p === "lofi") { state.bassDb = 8; state.vocalDb = 1; state.trebleDb = -4; state.speed = 0.85; }
+      applyEqAndSpeed();
+    });
+  });
+
+  // --- Full-Screen Player Open / Close ---
   const fullPlayer = document.getElementById("mobile-full-player");
 
   function openFullScreenPlayer() {
@@ -173,7 +303,8 @@
             },
             onError: () => {
               if (state.engine === "yt") {
-                showToast("Track restricted from embedding. Skipping...");
+                showToast("Track restricted. Auto-playing next...");
+                handleTrackEnded();
               }
             }
           }
@@ -188,9 +319,9 @@
           if (typeof prevReady === "function") prevReady();
           createInstance();
         };
-        if (!document.querySelector('script[src*="youtube.com/iframe_api"]')) {
+        if (!document.querySelector('script[src*="[youtube.com/iframe_api](https://youtube.com/iframe_api)"]')) {
           const tag = document.createElement("script");
-          tag.src = "https://www.youtube.com/iframe_api";
+          tag.src = "[https://www.youtube.com/iframe_api](https://www.youtube.com/iframe_api)";
           document.head.appendChild(tag);
         }
       }
@@ -219,6 +350,9 @@
     audio.removeAttribute("src");
     const player = await ensureYtPlayer();
     player.unMute?.();
+    if (player.setPlaybackRate) {
+      try { player.setPlaybackRate(state.speed); } catch {}
+    }
     player.loadVideoById(videoId);
     player.playVideo();
     syncPlayPauseIcons(true);
@@ -236,7 +370,7 @@
     const container = document.getElementById("toast-container");
     if (!container) return;
     const el = document.createElement("div");
-    el.className = "toast";
+    el.className = "toast kz-anim-in";
     el.textContent = msg;
     container.appendChild(el);
     setTimeout(() => el.remove(), 3000);
@@ -397,6 +531,16 @@
   let isApplyingRemotePartySync = false;
   let pendingPartySyncState = null;
 
+  function serializeTrackForParty(t) {
+    return {
+      ...t,
+      videoId: t.id,
+      artist: artistNames(t),
+      thumbnailUrl: t.thumbnail || t.thumbnailUrl || "",
+      durationMs: (t.durationSeconds || 0) * 1000
+    };
+  }
+
   async function playFromList(songs, index) {
     state.queue = [...songs];
     state.currentIndex = index;
@@ -414,17 +558,18 @@
 
     if (!isApplyingRemotePartySync && typeof window.kzSendPartyControl === "function") {
       window.kzSendPartyControl({
-        action: "playTrack",
-        track: {
-          ...track,
-          videoId: track.id,
-          artist: artistNames(track),
-          thumbnailUrl: track.thumbnail || track.thumbnailUrl || "",
-          durationMs: (track.durationSeconds || 0) * 1000
-        },
+        action: "setQueue",
+        queue: state.queue.map(serializeTrackForParty),
+        queueIndex: state.currentIndex,
+        track: serializeTrackForParty(track),
         isPlaying: true,
         positionMs: 0
       });
+    }
+
+    initWebAudioEq();
+    if (audioCtx && audioCtx.state === "suspended") {
+      audioCtx.resume().catch(() => {});
     }
 
     stopYtTicker();
@@ -444,6 +589,7 @@
 
     audio.onerror = triggerFallback;
     audio.pause();
+    audio.playbackRate = state.speed;
     audio.src = streamUrl;
     audio.load();
 
@@ -564,32 +710,53 @@
     `;
   }
 
-  function paintHomeSongs(songs, albums = []) {
+  // --- Home Order: 1. New Songs & Albums -> 2. Recently Played -> 3. Suggestions ---
+  function paintHomeSongs(newSongs, albums = [], suggestedSongs = []) {
     if (state.view !== "home") return;
-    let html = `<div style="padding: 16px 20px;">`;
-    if (state.recentSongs.length) {
-      html += `<h2 style="margin-bottom:12px;">Recently Played</h2><div id="home-recent-list" style="margin-bottom:24px;">${state.recentSongs
-        .slice(0, 5)
-        .map((s) => songRowHtml(s))
-        .join("")}</div>`;
-    }
+    let html = `<div class="kz-anim-in" style="padding: 16px 20px;">`;
 
+    // 1. TOP: New Songs & Albums
     if (albums.length) {
-      html += `<h2 style="margin-bottom:12px;">Featured Albums</h2>
-        <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(155px, 1fr)); gap:14px; margin-bottom:26px;">
+      html += `<h2 style="margin-bottom:12px;">New & Featured Albums</h2>
+        <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(155px, 1fr)); gap:14px; margin-bottom:24px;">
           ${albums.map((alb) => albumCardHtml(alb)).join("")}
         </div>`;
     }
 
-    html += `<h2 style="margin-bottom:12px;">Trending on KZCORD</h2><div id="home-trending-list">${songs
-      .map((s) => songRowHtml(s))
-      .join("")}</div></div>`;
+    html += `<h2 style="margin-bottom:12px;">New Songs</h2>
+      <div id="home-new-list" style="margin-bottom:26px;">${newSongs
+        .slice(0, 8)
+        .map((s) => songRowHtml(s))
+        .join("")}</div>`;
 
-    viewRoot.innerHTML = html;
+    // 2. MIDDLE: Recently Played Songs
     if (state.recentSongs.length) {
-      bindSongListEvents(document.getElementById("home-recent-list"), state.recentSongs.slice(0, 5));
+      html += `<h2 style="margin-bottom:12px;">Recently Played</h2>
+        <div id="home-recent-list" style="margin-bottom:26px;">${state.recentSongs
+          .slice(0, 6)
+          .map((s) => songRowHtml(s))
+          .join("")}</div>`;
     }
-    bindSongListEvents(document.getElementById("home-trending-list"), songs);
+
+    // 3. BOTTOM: Suggestions For You
+    const finalSuggestions = suggestedSongs.length ? suggestedSongs : newSongs.slice(8);
+    if (finalSuggestions.length) {
+      html += `<h2 style="margin-bottom:12px;">Suggested For You</h2>
+        <div id="home-suggested-list">${finalSuggestions
+          .map((s) => songRowHtml(s))
+          .join("")}</div>`;
+    }
+
+    html += `</div>`;
+    viewRoot.innerHTML = html;
+
+    bindSongListEvents(document.getElementById("home-new-list"), newSongs.slice(0, 8));
+    if (state.recentSongs.length) {
+      bindSongListEvents(document.getElementById("home-recent-list"), state.recentSongs.slice(0, 6));
+    }
+    if (finalSuggestions.length) {
+      bindSongListEvents(document.getElementById("home-suggested-list"), finalSuggestions);
+    }
     viewRoot.querySelectorAll("[data-yt-alb]").forEach((card) => {
       card.onclick = () => loadRemoteAlbum(card.dataset.ytAlb);
     });
@@ -597,9 +764,11 @@
 
   async function renderHomeView() {
     state.view = "home";
+    setSearchBarVisible(false);
 
     let cachedSongs = [];
     let cachedAlbums = [];
+    let cachedSuggested = [];
     try {
       const raw = localStorage.getItem(STORAGE_KEYS.homeCache);
       if (raw) {
@@ -607,38 +776,81 @@
         if (Array.isArray(parsed.songs) && parsed.songs.length) {
           cachedSongs = parsed.songs;
           cachedAlbums = parsed.albums || [];
-          paintHomeSongs(cachedSongs, cachedAlbums);
+          cachedSuggested = parsed.suggested || [];
+          paintHomeSongs(cachedSongs, cachedAlbums, cachedSuggested);
         }
       }
     } catch {}
 
     if (!cachedSongs.length) {
-      viewRoot.innerHTML = `<div style="padding:20px;"><h2>Loading trending songs & albums on KZCORD...</h2></div>`;
+      viewRoot.innerHTML = `<div style="padding:20px;"><h2>Loading new songs & albums...</h2></div>`;
     }
 
+    const seedArtist = state.recentSongs[0]?.artists?.[0]?.name || state.likedSongs[0]?.artists?.[0]?.name || "Arijit Singh";
+
     try {
-      const [allRes, albRes] = await Promise.all([
-        fetchWithServerMonitor(`${API_BASE}/api/search?q=top+bollywood+hindi+hits+2026`),
-        fetch(`${API_BASE}/api/search?q=bollywood+album+2026&type=album`).catch(() => null)
+      const [allRes, albRes, sugRes] = await Promise.all([
+        fetchWithServerMonitor(`${API_BASE}/api/search?q=new+hindi+songs+2026`),
+        fetch(`${API_BASE}/api/search?q=new+bollywood+album+2026&type=album`).catch(() => null),
+        fetch(`${API_BASE}/api/search?q=${encodeURIComponent(seedArtist + " best songs")}&type=song`).catch(() => null)
       ]);
       const data = await allRes.json();
       const freshSongs = data.songs || [];
       let freshAlbums = data.albums || [];
+      let freshSuggested = [];
 
       if (!freshAlbums.length && albRes && albRes.ok) {
         const albData = await albRes.json();
         freshAlbums = albData.albums || albData.items || [];
       }
+      if (sugRes && sugRes.ok) {
+        const sugData = await sugRes.json();
+        freshSuggested = (sugData.songs || sugData.items || []).slice(0, 8);
+      }
 
       if (freshSongs.length || freshAlbums.length) {
-        localStorage.setItem(STORAGE_KEYS.homeCache, JSON.stringify({ ts: Date.now(), songs: freshSongs, albums: freshAlbums }));
-        paintHomeSongs(freshSongs, freshAlbums);
+        localStorage.setItem(
+          STORAGE_KEYS.homeCache,
+          JSON.stringify({ ts: Date.now(), songs: freshSongs, albums: freshAlbums, suggested: freshSuggested })
+        );
+        paintHomeSongs(freshSongs, freshAlbums, freshSuggested);
       }
     } catch {
       if (!cachedSongs.length) {
         viewRoot.innerHTML = `<div style="padding:24px;"><h2>Server is waking up...</h2><p style="opacity:0.7; margin-top:8px;">Please wait for the reboot countdown above to finish, or play from Liked Songs / Playlists.</p></div>`;
       }
     }
+  }
+
+  function renderSearchLanding() {
+    state.view = "search";
+    setSearchBarVisible(true);
+    setTimeout(() => searchInput?.focus(), 60);
+
+    if (searchInput?.value.trim()) {
+      executeSearch(searchInput.value);
+      return;
+    }
+
+    viewRoot.innerHTML = `
+      <div class="kz-anim-in" style="padding: 24px 20px;">
+        <h2 style="margin-bottom:8px;">Search Music</h2>
+        <p style="opacity:0.65; font-size:13.5px; margin-bottom:18px;">Upar search bar mein gaana, artist, album ya YouTube playlist link likhein.</p>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          ${["Trending Hindi 2026", "Arijit Singh Hits", "Lo-fi Chill Beats", "Punjabi Top 50", "Atif Aslam"]
+            .map(
+              (chip) => `<button type="button" class="btn-secondary search-quick-chip" data-q="${chip}" style="border-radius:999px; font-size:12.5px;">${chip}</button>`
+            )
+            .join("")}
+        </div>
+      </div>
+    `;
+    viewRoot.querySelectorAll(".search-quick-chip").forEach((btn) => {
+      btn.onclick = () => {
+        if (searchInput) searchInput.value = btn.dataset.q;
+        executeSearch(btn.dataset.q);
+      };
+    });
   }
 
   function paintSearchResults(q, songs, albums, playlists) {
@@ -648,7 +860,7 @@
       return;
     }
 
-    let html = `<div style="padding:16px 20px;">
+    let html = `<div class="kz-anim-in" style="padding:16px 20px;">
       <h2 style="margin-bottom:12px;">Songs for "${escapeHtml(q)}"</h2>
       <div id="search-songs-list">${songs.map((s) => songRowHtml(s)).join("")}</div>`;
 
@@ -691,6 +903,7 @@
     const q = query.trim();
     if (!q) return;
     state.view = "search";
+    setSearchBarVisible(true);
     suggestionsBox.classList.add("hidden");
 
     const plMatch = q.match(/[?&]list=([a-zA-Z0-9_-]+)/) || (q.startsWith("PL") && q.length > 10 ? [null, q] : null);
@@ -728,13 +941,14 @@
   }
 
   async function loadRemoteAlbum(id) {
+    setSearchBarVisible(false);
     viewRoot.innerHTML = `<div style="padding:20px;"><h2>Loading album...</h2></div>`;
     try {
       const res = await fetchWithServerMonitor(`${API_BASE}/api/album/${encodeURIComponent(id)}`);
       const data = await res.json();
       const tracks = data.tracks || [];
       viewRoot.innerHTML = `
-        <div style="padding:16px 20px;">
+        <div class="kz-anim-in" style="padding:16px 20px;">
           <div style="display:flex; align-items:center; gap:16px; margin-bottom:18px;">
             <img src="${escapeHtml(data.thumbnail)}" alt="" referrerpolicy="no-referrer" style="width:96px; height:96px; border-radius:12px; object-fit:cover; background:#1a1a1a;" />
             <div>
@@ -753,18 +967,31 @@
   }
 
   async function loadRemotePlaylist(id) {
+    setSearchBarVisible(false);
     viewRoot.innerHTML = `<div style="padding:20px;"><h2>Loading playlist...</h2></div>`;
     try {
       const res = await fetchWithServerMonitor(`${API_BASE}/api/playlist/${encodeURIComponent(id)}`);
       const data = await res.json();
       const tracks = data.tracks || [];
       viewRoot.innerHTML = `
-        <div style="padding:16px 20px;">
-          <h2 style="margin-bottom:4px;">${escapeHtml(data.title || "Playlist")}</h2>
-          <p style="opacity:0.65; font-size:13px; margin-bottom:16px;">${tracks.length} tracks</p>
+        <div class="kz-anim-in" style="padding:16px 20px;">
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:16px;">
+            <div>
+              <h2 style="margin-bottom:4px;">${escapeHtml(data.title || "Playlist")}</h2>
+              <p style="opacity:0.65; font-size:13px;">${tracks.length} tracks</p>
+            </div>
+            <button type="button" id="import-remote-pl-btn" class="btn-primary">Save to My Playlists</button>
+          </div>
           <div id="remote-pl-tracks">${tracks.map((s) => songRowHtml(s)).join("")}</div>
         </div>
       `;
+      document.getElementById("import-remote-pl-btn")?.addEventListener("click", () => {
+        if (!tracks.length) return;
+        const pl = { id: "pl_" + Date.now(), name: data.title || "Imported Playlist", tracks: [...tracks] };
+        state.playlists.unshift(pl);
+        saveState();
+        showToast(`Saved "${pl.name}" (${tracks.length} songs)`);
+      });
       bindSongListEvents(document.getElementById("remote-pl-tracks"), tracks);
     } catch {
       viewRoot.innerHTML = `<div style="padding:24px;"><h2>Failed to load playlist</h2></div>`;
@@ -773,8 +1000,9 @@
 
   function renderLikedView() {
     state.view = "liked";
+    setSearchBarVisible(false);
     viewRoot.innerHTML = `
-      <div style="padding:16px 20px;">
+      <div class="kz-anim-in" style="padding:16px 20px;">
         <h2 style="margin-bottom:14px;">Liked Songs (${state.likedSongs.length})</h2>
         <div id="liked-songs-list">
           ${
@@ -792,11 +1020,12 @@
 
   function renderUserPlaylistView(playlistId) {
     state.view = "playlist";
+    setSearchBarVisible(false);
     const pl = state.playlists.find((p) => p.id === playlistId);
     if (!pl) return renderHomeView();
 
     viewRoot.innerHTML = `
-      <div style="padding:16px 20px;">
+      <div class="kz-anim-in" style="padding:16px 20px;">
         <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:14px;">
           <h2>${escapeHtml(pl.name)} (${pl.tracks.length})</h2>
           <button type="button" id="delete-pl-btn" class="btn-ghost-sm" style="color:#e11d2e;">Delete Playlist</button>
@@ -867,7 +1096,7 @@
       const nav = btn.dataset.nav;
       document.querySelectorAll("[data-nav]").forEach((b) => b.classList.toggle("active", b.dataset.nav === nav));
       if (nav === "home") renderHomeView();
-      else if (nav === "search") searchInput.focus();
+      else if (nav === "search") renderSearchLanding();
       else if (nav === "liked") renderLikedView();
       else if (nav === "library") {
         if (state.playlists.length) renderUserPlaylistView(state.playlists[0].id);
@@ -939,14 +1168,41 @@
   document.getElementById("mobile-mini-play").onclick = togglePlay;
   document.getElementById("mfp-play-btn").onclick = togglePlay;
 
+  // --- Auto-Next Radio: Fetch Related Songs When Queue Ends ---
+  async function autoFetchAndPlayRelated(lastTrack) {
+    if (!lastTrack) return;
+    const query = `${lastTrack.title} ${artistNames(lastTrack)} song`;
+    showToast("Auto-playing similar songs...");
+    try {
+      const res = await fetch(`${API_BASE}/api/search?q=${encodeURIComponent(query)}&type=song`);
+      const data = await res.json();
+      const candidates = (data.songs || data.items || []).filter(
+        (s) => s.id !== lastTrack.id && !state.queue.some((q) => q.id === s.id)
+      );
+      if (candidates.length) {
+        state.queue.push(...candidates.slice(0, 8));
+        state.currentIndex += 1;
+        await playCurrentTrack();
+      }
+    } catch {}
+  }
+
   function playNext() {
     if (!state.queue.length) return;
     if (state.shuffle && state.queue.length > 1) {
       state.currentIndex = Math.floor(Math.random() * state.queue.length);
-    } else {
-      state.currentIndex = (state.currentIndex + 1) % state.queue.length;
+      playCurrentTrack();
+      return;
     }
-    playCurrentTrack();
+    if (state.currentIndex + 1 < state.queue.length) {
+      state.currentIndex += 1;
+      playCurrentTrack();
+    } else if (state.repeat === "all") {
+      state.currentIndex = 0;
+      playCurrentTrack();
+    } else {
+      autoFetchAndPlayRelated(state.queue[state.currentIndex]);
+    }
   }
 
   function playPrev() {
@@ -1029,6 +1285,10 @@
   volSlider.oninput = () => {
     const v = Number(volSlider.value);
     audio.volume = v;
+    const eqVol = document.getElementById("eq-vol-slider");
+    if (eqVol) eqVol.value = String(v);
+    const eqVolLbl = document.getElementById("eq-vol-val");
+    if (eqVolLbl) eqVolLbl.textContent = `${Math.round(v * 100)}%`;
     if (ytPlayer?.setVolume) ytPlayer.setVolume(Math.round(v * 100));
   };
 
@@ -1069,6 +1329,7 @@
   }
 
   window.__kzUnlockMobileAudio = function () {
+    initWebAudioEq();
     try {
       audio.muted = false;
       audio.volume = Number(document.getElementById("player-volume")?.value || 0.85);
@@ -1096,9 +1357,18 @@
       const incoming = partyData.track;
       const current = state.queue[state.currentIndex];
 
+      if (Array.isArray(partyData.queue) && partyData.queue.length) {
+        state.queue = partyData.queue;
+      }
+
       if (!current || current.id !== incoming.id) {
-        state.queue = [incoming];
-        state.currentIndex = 0;
+        const idx = state.queue.findIndex((t) => t.id === incoming.id);
+        if (idx >= 0) {
+          state.currentIndex = idx;
+        } else {
+          state.queue = [incoming];
+          state.currentIndex = 0;
+        }
         await playCurrentTrack();
       }
 

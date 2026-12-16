@@ -13,7 +13,7 @@ import {
   setDoc
 } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 
-// Apni purani firebase-sync.js se asli firebaseConfig object yahan paste karein:
+// Replace with your Firebase project config if not already injected on window.KZCORD_FIREBASE_CONFIG
 const firebaseConfig = window.KZCORD_FIREBASE_CONFIG || {
   apiKey: "YOUR_FIREBASE_API_KEY",
   authDomain: "YOUR_PROJECT.firebaseapp.com",

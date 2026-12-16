@@ -147,10 +147,11 @@ function broadcastToParty(party, payloadObj) {
   }
 }
 
-function broadcastPlaybackState(party) {
+function broadcastPlaybackState(party, actorId = '') {
   const snap = serializePartySnapshot(party);
   broadcastToParty(party, {
     type: 'state',
+    actorId,
     serverMs: snap.serverMs,
     playback: snap.playback,
     hostId: party.hostMemberId,

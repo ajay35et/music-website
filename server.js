@@ -141,7 +141,7 @@ app.get("/api/suggest", async (req, res) => {
   }
 });
 
-// --- 3. Search Songs, Albums & Playlists ---
+// --- 3. Search Songs, Albums & Playlists (with YouTube Web fallback) ---
 app.get("/api/search", async (req, res) => {
   const q = String(req.query.q || "").trim();
   const type = String(req.query.type || "all").toLowerCase();
@@ -175,9 +175,10 @@ app.get("/api/search", async (req, res) => {
         }
       }
 
+      // Fallback to regular YouTube search if music search is empty
       if (songs.length < 5) {
         const webSearch = await yt.search(q, { type: "video" }).catch(() => null);
-        for (const v of webSearch?.videos || []) {
+        for (const v of webSearch?.videos || webSearch?.results || []) {
           const parsed = normalizeMusicSong(v);
           if (parsed && !seenSongIds.has(parsed.id)) {
             seenSongIds.add(parsed.id);
@@ -204,6 +205,23 @@ app.get("/api/search", async (req, res) => {
           year: item?.year || item?.subtitle?.text || "",
           thumbnail: extractBestThumb(item?.thumbnails || item?.thumbnail?.contents || [])
         });
+      }
+
+      // Fallback to playlist search for albums if YouTube Music returns empty
+      if (!albums.length) {
+        const webAlb = await yt.search(`${q} full album`, { type: "playlist" }).catch(() => null);
+        for (const p of webAlb?.playlists || []) {
+          const id = String(p?.id || "").replace(/^VL/, "");
+          if (!id || seenAlbIds.has(id)) continue;
+          seenAlbIds.add(id);
+          albums.push({
+            id,
+            title: p?.title?.text || p?.title?.toString?.() || "Album",
+            artists: [{ name: p?.author?.name || "YouTube" }],
+            year: "",
+            thumbnail: extractBestThumb(p?.thumbnails || [])
+          });
+        }
       }
     }
 
@@ -242,12 +260,18 @@ app.get("/api/search", async (req, res) => {
       songs: songs.slice(0, 25),
       albums: albums.slice(0, 12),
       playlists: playlists.slice(0, 12),
-      items: type === "album" ? albums.slice(0, 12) : type === "playlist" ? playlists.slice(0, 12) : songs.slice(0, 25)
+      items:
+        type === "album"
+          ? albums.slice(0, 12)
+          : type === "playlist"
+          ? playlists.slice(0, 12)
+          : songs.slice(0, 25)
     });
   } catch (err) {
     res.status(500).json({ error: err.message || "Search failed", songs: [], albums: [], playlists: [] });
   }
 });
+
 
 // --- 4. Fetch Album Details & Tracklist ---
 app.get("/api/album/:id", async (req, res) => {

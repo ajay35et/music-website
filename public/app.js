@@ -32,7 +32,7 @@
     currentIndex: -1,
     shuffle: false,
     repeat: "off",
-    engine: "html5",
+    engine: "yt",
     speed: typeof savedEq.speed === "number" ? savedEq.speed : 1.0,
     bassDb: typeof savedEq.bassDb === "number" ? savedEq.bassDb : 0,
     vocalDb: typeof savedEq.vocalDb === "number" ? savedEq.vocalDb : 0,
@@ -147,7 +147,7 @@
       audioCtx.resume().catch(() => {});
     }
 
-    if (audio) {
+    if (audio && state.engine === "html5") {
       if (clamped <= 1) {
         audio.volume = clamped;
         if (gainNode) gainNode.gain.value = 1.0;
@@ -575,6 +575,10 @@
   let trackTransitionLock = false;
   let userIntentPlaying = false;
 
+  function hideMobileUnmuteBar() {
+    document.getElementById("kz-unmute-bar")?.remove();
+  }
+
   function ensureYtPlayer() {
     if (ytReadyPromise) return ytReadyPromise;
     ytReadyPromise = new Promise((resolve) => {
@@ -716,7 +720,6 @@
     syncPlayPauseIcons(true);
     setupMediaSession(state.queue[state.currentIndex]);
 
-    // Force-kick playback if YouTube player stays in CUED/PAUSED state on song switch
     setTimeout(() => {
       if (state.engine === "yt" && userIntentPlaying && player.getPlayerState) {
         const st = player.getPlayerState();
@@ -758,13 +761,10 @@
           syncPlayPauseIcons(true);
           broadcastCurrentPlayPause(true);
         } else if (audio?.paused) {
-          audio
-            .play()
-            .then(() => {
-              syncPlayPauseIcons(true);
-              broadcastCurrentPlayPause(true);
-            })
-            .catch(() => {});
+          audio.play().then(() => {
+            syncPlayPauseIcons(true);
+            broadcastCurrentPlayPause(true);
+          }).catch(() => {});
         }
       });
 
@@ -917,167 +917,95 @@
     if (pl.sourcePlaylistId && !pl.modified) {
       return `https://music.youtube.com/playlist?list=${encodeURIComponent(pl.sourcePlaylistId)}`;
     }
-    const ids = (pl.tracks || [])
-      .map((t) => t.id)
-      .filter(Boolean)
-      .slice(0, 50);
+    const ids = (pl.tracks || []).map((t) => t.id).filter(Boolean).slice(0, 50);
     if (!ids.length) return "";
     return `https://www.youtube.com/watch_videos?video_ids=${encodeURIComponent(ids.join(","))}`;
   }
 
   function renderSidebar() {
-    const countEl = document.getElementById("sidebar-liked-count");
-    if (countEl) countEl.textContent = String(state.likedSongs.length);
-
-    const listEl = document.getElementById("sidebar-playlists");
+    const likedCountEl = document.getElementById("sidebar-liked-count");
+    if (likedCountEl) likedCountEl.textContent = String(state.likedSongs.length);
+    const listEl = document.getElementById("sidebar-playlists-list");
     if (!listEl) return;
 
     if (!state.playlists.length) {
-      listEl.innerHTML = `<div style="padding: 10px 12px; font-size: 12.5px; opacity: 0.6;">No playlists yet. Click "+ New" above.</div>`;
+      listEl.innerHTML = `<div style="padding:8px 10px; font-size:12px; opacity:0.55;">No playlists yet</div>`;
       return;
     }
 
     listEl.innerHTML = state.playlists
       .map(
         (pl) => `
-        <button type="button" class="nav-item" data-user-playlist="${pl.id}">
+        <button class="sidebar-pl-item" data-pl-id="${escapeHtml(pl.id)}" style="width:100%; display:flex; align-items:center; justify-content:space-between; gap:8px; padding:8px 10px; border-radius:8px; background:transparent; color:inherit; border:none; cursor:pointer; text-align:left; font-size:13px;">
           <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(pl.name)}</span>
-          <span class="nav-count tabular-nums">${pl.tracks.length}</span>
-        </button>
-      `
+          <span style="opacity:0.55; font-size:11px;">${pl.tracks.length}</span>
+        </button>`
       )
       .join("");
 
-    listEl.querySelectorAll("[data-user-playlist]").forEach((btn) => {
-      btn.onclick = () => renderUserPlaylistView(btn.dataset.userPlaylist);
+    listEl.querySelectorAll("[data-pl-id]").forEach((btn) => {
+      btn.onclick = () => renderUserPlaylistView(btn.dataset.plId);
     });
-  }
-
-  function songRowHtml(song) {
-    const liked = isLiked(song.id);
-    const albumLabel = song.album?.name ? ` • ${song.album.name}` : "";
-    const thumb = song.thumbnail || song.thumbnailUrl || "";
-    return `
-      <div class="track-row" data-song-id="${escapeHtml(song.id)}" style="display:flex; align-items:center; gap:12px; padding:10px 12px; border-radius:10px; cursor:pointer; border-bottom:1px solid rgba(255,255,255,0.05);">
-        <img src="${escapeHtml(thumb)}" alt="" referrerpolicy="no-referrer" style="width:44px; height:44px; border-radius:6px; object-fit:cover; background:#1a1a1a; flex-shrink:0;" />
-        <div style="flex:1; min-width:0;">
-          <div style="font-weight:600; font-size:14px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(song.title)}</div>
-          <div style="font-size:12.5px; opacity:0.65; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(artistNames(song) + albumLabel)}</div>
-        </div>
-        <span class="tabular-nums" style="font-size:12px; opacity:0.6;">${formatTime(song.durationSeconds)}</span>
-        <button type="button" class="icon-btn row-like-btn" data-id="${escapeHtml(song.id)}" title="Like" style="color:${liked ? "#e11d2e" : "inherit"};">
-          ${liked ? "♥" : "♡"}
-        </button>
-        <button type="button" class="icon-btn row-add-pl-btn" data-id="${escapeHtml(song.id)}" title="Add to playlist">+</button>
-      </div>
-    `;
-  }
-
-  function bindSongListEvents(container, songs) {
-    if (!container) return;
-    container.querySelectorAll(".track-row").forEach((row, idx) => {
-      row.onclick = (e) => {
-        if (e.target.closest(".row-like-btn") || e.target.closest(".row-add-pl-btn")) return;
-        playFromList(songs, idx);
-      };
-    });
-
-    container.querySelectorAll(".row-like-btn").forEach((btn) => {
-      btn.onclick = (e) => {
-        e.stopPropagation();
-        const song = songs.find((s) => s.id === btn.dataset.id);
-        if (song) {
-          toggleLike(song);
-          btn.textContent = isLiked(song.id) ? "♥" : "♡";
-          btn.style.color = isLiked(song.id) ? "#e11d2e" : "inherit";
-        }
-      };
-    });
-
-    container.querySelectorAll(".row-add-pl-btn").forEach((btn) => {
-      btn.onclick = (e) => {
-        e.stopPropagation();
-        const song = songs.find((s) => s.id === btn.dataset.id);
-        if (!song) return;
-        if (!state.playlists.length) {
-          const name = prompt("Enter a name for your first playlist:");
-          if (name) {
-            createPlaylist(name);
-            addToPlaylist(state.playlists[0].id, song);
-          }
-          return;
-        }
-        const names = state.playlists.map((p, i) => `${i + 1}. ${p.name}`).join("\n");
-        const choice = prompt(`Add "${song.title}" to playlist number:\n${names}`);
-        const chosenIdx = Number.parseInt(choice, 10) - 1;
-        if (state.playlists[chosenIdx]) {
-          addToPlaylist(state.playlists[chosenIdx].id, song);
-        }
-      };
-    });
-  }
-
-  let isApplyingRemotePartySync = false;
-  let pendingPartySyncState = null;
-
-  function serializeTrackForParty(t) {
-    return {
-      ...t,
-      videoId: t.id,
-      artist: artistNames(t),
-      thumbnailUrl: t.thumbnail || t.thumbnailUrl || "",
-      durationMs: (t.durationSeconds || 0) * 1000
-    };
   }
 
   function buildTasteRecommendationQuery(seedTrack) {
-    const artistPool = new Set();
-    if (seedTrack?.artists?.[0]?.name) artistPool.add(seedTrack.artists[0].name);
-    for (const s of state.likedSongs.slice(0, 5)) {
-      if (s?.artists?.[0]?.name) artistPool.add(s.artists[0].name);
+    if (seedTrack) {
+      const artist = artistNames(seedTrack).split(",")[0].trim();
+      if (artist && artist !== "Unknown artist") return `${artist} hit songs`;
     }
-    for (const s of state.recentSongs.slice(0, 6)) {
-      if (s?.artists?.[0]?.name) artistPool.add(s.artists[0].name);
-    }
-    const list = Array.from(artistPool).filter((a) => a && a !== "Unknown artist");
-    if (list.length) {
-      const picked = list[Math.floor(Math.random() * list.length)];
-      return `${picked} popular hit songs`;
-    }
-    return seedTrack ? `${seedTrack.title} similar songs` : "trending bollywood hits 2026";
+    return "trending bollywood romantic songs 2026";
   }
 
-  let prefetchInFlightForId = null;
-  async function prefetchRecommendedTracks(seedTrack) {
-    if (!seedTrack || prefetchInFlightForId === seedTrack.id) return;
-    if (state.prefetchedNextTracks.length >= 4) return;
-    prefetchInFlightForId = seedTrack.id;
-
+  async function prefetchRecommendedTracks(track) {
+    if (!track || state.prefetchedNextTracks.length >= 6) return;
     try {
-      const query = buildTasteRecommendationQuery(seedTrack);
-      const res = await fetch(`${API_BASE}/api/search?q=${encodeURIComponent(query)}&type=song`);
+      const q = buildTasteRecommendationQuery(track);
+      const res = await fetch(`${API_BASE}/api/search?q=${encodeURIComponent(q)}&type=song`);
+      if (!res.ok) return;
       const data = await res.json();
-      const raw = data.songs || data.items || [];
-      const existingIds = new Set(state.queue.map((q) => q.id));
-      const fresh = raw.filter((s) => s.id && s.id !== seedTrack.id && !existingIds.has(s.id));
-      for (let i = fresh.length - 1; i > 0; i--) {
-        const j = Math.floor(Math.random() * (i + 1));
-        [fresh[i], fresh[j]] = [fresh[j], fresh[i]];
-      }
-      if (fresh.length) {
-        state.prefetchedNextTracks = fresh.slice(0, 10);
-      }
+      const existingIds = new Set(state.queue.map((t) => t.id));
+      state.prefetchedNextTracks = (data.songs || data.items || []).filter((t) => t?.id && !existingIds.has(t.id));
     } catch {}
   }
 
-  async function playFromList(songs, index) {
-    state.queue = [...songs];
-    state.currentIndex = index;
-    state.prefetchedNextTracks = [];
-    await playCurrentTrack(0, true);
+  function serializeTrackForParty(track) {
+    if (!track) return null;
+    return {
+      id: track.id,
+      videoId: track.id,
+      title: track.title,
+      artists: track.artists || [{ name: artistNames(track) }],
+      album: track.album || null,
+      durationSeconds: track.durationSeconds || 0,
+      thumbnail: track.thumbnail || track.thumbnailUrl || "",
+      thumbnailUrl: track.thumbnail || track.thumbnailUrl || ""
+    };
   }
 
-   async function playCurrentTrack(startSec = 0, autoStart = true) {
+  let isApplyingRemotePartySync = false;
+
+  function broadcastCurrentPlayPause(isPlaying) {
+    if (isApplyingRemotePartySync || typeof window.kzSendPartyControl !== "function") return;
+    const curTrack = state.queue[state.currentIndex];
+    if (!curTrack) return;
+    const curSec = state.engine === "yt" ? ytPlayer?.getCurrentTime?.() || 0 : audio?.currentTime || 0;
+    window.kzSendPartyControl({
+      action: isPlaying ? "play" : "pause",
+      track: serializeTrackForParty(curTrack),
+      isPlaying,
+      positionMs: Math.floor(curSec * 1000)
+    });
+  }
+
+  // --- Playback Engine ---
+  function startQueueAt(tracks, index = 0) {
+    if (!Array.isArray(tracks) || !tracks.length) return;
+    state.queue = [...tracks];
+    state.currentIndex = Math.max(0, Math.min(index, tracks.length - 1));
+    playCurrentTrack(0, true);
+  }
+
+  async function playCurrentTrack(startSec = 0, autoStart = true) {
     const track = state.queue[state.currentIndex];
     if (!track) return;
 
@@ -1110,241 +1038,288 @@
     if (!autoStart) {
       stopYtTicker();
       if (ytPlayer?.pauseVideo) {
-        try { ytPlayer.pauseVideo(); } catch {}
+        try {
+          ytPlayer.pauseVideo();
+        } catch {}
       }
       syncPlayPauseIcons(false);
       updateProgressUI(startSec, track.durationSeconds || 0);
       return;
     }
 
-    // Seedha YouTube IFrame Engine (No 404 wait, preserves click gesture for instant autoplay)
     await playViaYtFallback(track.id, startSec);
   }
 
-
   function updateNowPlayingUI(track) {
-    // Bottom player bar aur mobile navigation ko unhide karein
-    const playerBar = document.getElementById("player-bar");
-    if (playerBar) {
-      playerBar.classList.remove("hidden");
-      playerBar.style.display = "";
-    }
-    const mobileNav = document.getElementById("mobile-nav");
-    if (mobileNav && window.innerWidth <= 900) {
-      mobileNav.classList.remove("hidden");
-    }
+    const titleEl = document.getElementById("player-title");
+    const artistEl = document.getElementById("player-artist");
+    const artEl = document.getElementById("player-art");
+    const mfpTitle = document.getElementById("mfp-title");
+    const mfpArtist = document.getElementById("mfp-artist");
+    const mfpArt = document.getElementById("mfp-art");
 
-    const setTxt = (id, val) => {
-      const el = document.getElementById(id);
-      if (el) el.textContent = val;
-    };
-    const artists = artistNames(track);
-    const albumName = track.album?.name ? `Album: ${track.album.name}` : "";
-    const thumb = track.thumbnail || track.thumbnailUrl || "";
+    const title = track?.title || "Nothing playing";
+    const artist = track ? artistNames(track) : "Pick a song to start";
+    const thumb = track?.thumbnail || track?.thumbnailUrl || "";
 
-    setTxt("player-title", track.title);
-    setTxt("player-artist", artists);
-    setTxt("mfp-title", track.title);
-    setTxt("mfp-artist", artists);
-    setTxt("mfp-album", albumName);
+    if (titleEl) titleEl.textContent = title;
+    if (artistEl) artistEl.textContent = artist;
+    if (artEl) artEl.src = thumb;
+    if (mfpTitle) mfpTitle.textContent = title;
+    if (mfpArtist) mfpArtist.textContent = artist;
+    if (mfpArt) mfpArt.src = thumb;
 
-    ["player-art", "mfp-art"].forEach((id) => {
-      const img = document.getElementById(id);
-      if (img && thumb) {
-        img.src = thumb;
-        img.classList.remove("hidden");
-      }
-    });
-    ["player-art-fallback", "mfp-art-fallback"].forEach((id) => {
-      const fb = document.getElementById(id);
-      if (fb && thumb) fb.classList.add("hidden");
-    });
-
-    const bgUrl = thumb
-      ? `url("${thumb.replace(/"/g, '\\"')}")`
-      : "radial-gradient(circle, #e11d2e 0%, #3b0764 60%, transparent 100%)";
-    ["mfp-ambient-blob-1", "mfp-ambient-blob-2"].forEach((id) => {
-      const blob = document.getElementById(id);
-      if (blob) blob.style.backgroundImage = bgUrl;
-    });
-
-    const likeBtn = document.getElementById("player-like-btn");
-    const mLikeBtn = document.getElementById("mobile-mini-like");
-    if (likeBtn) likeBtn.disabled = false;
-    if (mLikeBtn) mLikeBtn.disabled = false;
     updatePlayerLikeUI();
-    setupMediaSession(track);
   }
 
   function updatePlayerLikeUI() {
     const track = state.queue[state.currentIndex];
     const liked = track ? isLiked(track.id) : false;
-    ["player-like-btn", "mobile-mini-like", "mfp-like-btn"].forEach((id) => {
+    ["player-like-btn", "mfp-like-btn"].forEach((id) => {
       const btn = document.getElementById(id);
-      if (btn) btn.style.color = liked ? "#e11d2e" : "inherit";
+      if (btn) {
+        btn.classList.toggle("is-liked", liked);
+        btn.style.color = liked ? "#e11d2e" : "";
+      }
     });
   }
 
   function syncPlayPauseIcons(isPlaying) {
-    const pairs = [
-      ["player-play-icon", "player-pause-icon"],
-      ["mobile-mini-play-icon", "mobile-mini-pause-icon"],
-      ["mfp-play-icon", "mfp-pause-icon"]
-    ];
-    pairs.forEach(([playId, pauseId]) => {
-      const p1 = document.getElementById(playId);
-      const p2 = document.getElementById(pauseId);
-      if (p1) p1.classList.toggle("hidden", isPlaying);
-      if (p2) p2.classList.toggle("hidden", !isPlaying);
+    ["player-play-btn", "mfp-play-btn"].forEach((id) => {
+      const btn = document.getElementById(id);
+      if (!btn) return;
+      btn.setAttribute("data-playing", isPlaying ? "true" : "false");
+      btn.innerHTML = isPlaying
+        ? `<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>`
+        : `<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>`;
     });
-
-    const viz = document.getElementById("mfp-visualizer-bars");
-    if (viz) viz.classList.toggle("paused", !isPlaying);
-
-    ["mfp-ambient-blob-1", "mfp-ambient-blob-2"].forEach((id) => {
-      const blob = document.getElementById(id);
-      if (blob) blob.classList.toggle("paused", !isPlaying);
-    });
-
-    if ("mediaSession" in navigator) {
-      navigator.mediaSession.playbackState = isPlaying ? "playing" : "paused";
-    }
   }
 
   function updateProgressUI(cur, dur) {
-    const pct = dur ? (cur / dur) * 100 : 0;
-    const setTxt = (id, val) => {
+    const pct = dur > 0 ? Math.min(100, Math.max(0, (cur / dur) * 100)) : 0;
+    ["player-progress", "mfp-progress"].forEach((id) => {
       const el = document.getElementById(id);
-      if (el) el.textContent = val;
-    };
-    const setVal = (id, val) => {
+      if (el) el.value = String(pct);
+    });
+    const curTxt = formatTime(cur);
+    const durTxt = formatTime(dur);
+    ["player-time-cur", "mfp-time-cur"].forEach((id) => {
       const el = document.getElementById(id);
-      if (el) el.value = String(val);
-    };
+      if (el) el.textContent = curTxt;
+    });
+    ["player-time-dur", "mfp-time-dur"].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) el.textContent = durTxt;
+    });
 
-    setTxt("player-current-time", formatTime(cur));
-    setTxt("player-duration", formatTime(dur));
-    setVal("player-seek", pct);
-    setTxt("mfp-current-time", formatTime(cur));
-    setTxt("mfp-duration", formatTime(dur));
-    setVal("mfp-seek", pct);
-
-    const miniFill = document.getElementById("mobile-mini-progress-fill");
-    if (miniFill) miniFill.style.width = `${pct}%`;
-
-    updateMediaSessionPosition(cur, dur);
     syncActiveLyricLine(cur);
+    updateMediaSessionPosition(cur, dur);
 
-    if (Date.now() - lastSessionSaveAt > 3000 && cur > 0) {
+    if (Date.now() - lastSessionSaveAt > 5000) {
       lastSessionSaveAt = Date.now();
       persistCurrentPlaybackSession(cur);
     }
   }
 
-  function renderQueue() {
-    const body = document.getElementById("queue-body");
-    if (!body) return;
-    if (!state.queue.length) {
-      body.innerHTML = `<div style="padding:16px; opacity:0.6; font-size:13px;">Queue is empty.</div>`;
+  function handleSeekInput(pct) {
+    const clamped = Math.max(0, Math.min(100, Number(pct) || 0));
+    const dur = state.engine === "yt" ? ytPlayer?.getDuration?.() || 0 : audio?.duration || 0;
+    if (dur <= 0) return;
+    const targetSec = (clamped / 100) * dur;
+    if (state.engine === "yt" && ytPlayer?.seekTo) {
+      ytPlayer.seekTo(targetSec, true);
+    } else if (audio) {
+      audio.currentTime = targetSec;
+    }
+    updateProgressUI(targetSec, dur);
+    if (!isApplyingRemotePartySync && typeof window.kzSendPartyControl === "function") {
+      window.kzSendPartyControl({
+        action: "seek",
+        track: serializeTrackForParty(state.queue[state.currentIndex]),
+        isPlaying: userIntentPlaying,
+        positionMs: Math.floor(targetSec * 1000)
+      });
+    }
+  }
+
+  function togglePlayPause() {
+    if (!state.queue.length || state.currentIndex < 0) return;
+    if (userIntentPlaying) {
+      userIntentPlaying = false;
+      if (state.engine === "yt" && ytPlayer?.pauseVideo) ytPlayer.pauseVideo();
+      audio?.pause();
+      syncPlayPauseIcons(false);
+      broadcastCurrentPlayPause(false);
+    } else {
+      userIntentPlaying = true;
+      if (state.engine === "yt" && ytPlayer?.playVideo) {
+        ytPlayer.unMute?.();
+        ytPlayer.playVideo();
+      } else {
+        playCurrentTrack(0, true);
+      }
+      audio?.play().catch(() => {});
+      syncPlayPauseIcons(true);
+      broadcastCurrentPlayPause(true);
+    }
+  }
+
+  function playNext() {
+    if (!state.queue.length) return;
+    if (state.shuffle && state.queue.length > 1) {
+      state.currentIndex = Math.floor(Math.random() * state.queue.length);
+      playCurrentTrack(0, true);
       return;
     }
-    body.innerHTML = state.queue
+    if (state.currentIndex < state.queue.length - 1) {
+      state.currentIndex += 1;
+      playCurrentTrack(0, true);
+    } else if (state.prefetchedNextTracks.length) {
+      const nextTrack = state.prefetchedNextTracks.shift();
+      state.queue.push(nextTrack);
+      state.currentIndex = state.queue.length - 1;
+      playCurrentTrack(0, true);
+    } else if (state.repeat === "all") {
+      state.currentIndex = 0;
+      playCurrentTrack(0, true);
+    }
+  }
+
+  function playPrev() {
+    if (!state.queue.length) return;
+    const cur = state.engine === "yt" ? ytPlayer?.getCurrentTime?.() || 0 : audio?.currentTime || 0;
+    if (cur > 4) {
+      handleSeekInput(0);
+      return;
+    }
+    if (state.currentIndex > 0) {
+      state.currentIndex -= 1;
+      playCurrentTrack(0, true);
+    } else if (state.repeat === "all") {
+      state.currentIndex = state.queue.length - 1;
+      playCurrentTrack(0, true);
+    }
+  }
+
+  function handleTrackEnded() {
+    if (state.repeat === "one") {
+      playCurrentTrack(0, true);
+      return;
+    }
+    playNext();
+  }
+
+  function renderQueue() {
+    const listEl = document.getElementById("queue-list");
+    if (!listEl) return;
+    if (!state.queue.length) {
+      listEl.innerHTML = `<div style="padding:16px; opacity:0.6; font-size:13px;">Queue is empty</div>`;
+      return;
+    }
+    listEl.innerHTML = state.queue
       .map(
-        (t, i) => `
-        <div class="queue-item" data-q-idx="${i}" style="padding:8px 12px; cursor:pointer; border-radius:8px; background:${i === state.currentIndex ? "rgba(225,29,46,0.18)" : "transparent"};">
-          <div style="font-size:13px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(t.title)}</div>
-          <div style="font-size:11.5px; opacity:0.65;">${escapeHtml(artistNames(t))}</div>
-        </div>
-      `
+        (t, idx) => `
+        <div class="queue-item ${idx === state.currentIndex ? "active" : ""}" data-q-idx="${idx}" style="display:flex; align-items:center; gap:10px; padding:8px; border-radius:8px; cursor:pointer; ${idx === state.currentIndex ? "background:rgba(225,29,46,0.16);" : ""}">
+          <img src="${escapeHtml(t.thumbnail || t.thumbnailUrl || "")}" alt="" style="width:40px; height:40px; border-radius:6px; object-fit:cover; flex-shrink:0;" />
+          <div style="min-width:0; flex:1;">
+            <div style="font-size:13px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(t.title)}</div>
+            <div style="font-size:11.5px; opacity:0.65; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(artistNames(t))}</div>
+          </div>
+        </div>`
       )
       .join("");
-    body.querySelectorAll("[data-q-idx]").forEach((el) => {
-      el.onclick = () => {
-        state.currentIndex = Number(el.dataset.qIdx);
+
+    listEl.querySelectorAll("[data-q-idx]").forEach((row) => {
+      row.onclick = () => {
+        state.currentIndex = Number(row.dataset.qIdx);
         playCurrentTrack(0, true);
       };
     });
   }
 
-  function albumCardHtml(alb) {
+  // --- Shared UI Builders ---
+  function renderSongCardsGrid(songs = []) {
     return `
-      <div class="yt-album-card" data-yt-alb="${escapeHtml(alb.id)}" style="background:#141414; padding:10px; border-radius:10px; cursor:pointer;">
-        <img src="${escapeHtml(alb.thumbnail)}" alt="" referrerpolicy="no-referrer" style="width:100%; aspect-ratio:1/1; object-fit:cover; border-radius:8px; margin-bottom:8px; background:#1f1f23;" />
-        <div style="font-weight:600; font-size:13px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(alb.title)}</div>
-        <div style="font-size:11.5px; opacity:0.6; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(artistNames(alb) || alb.year || "Album")}</div>
-      </div>
-    `;
+      <div class="cards-grid" style="display:grid; grid-template-columns:repeat(auto-fill, minmax(150px, 1fr)); gap:14px;">
+        ${songs
+          .map(
+            (s, idx) => `
+            <div class="song-card" data-song-idx="${idx}" style="background:rgba(255,255,255,0.04); border:1px solid rgba(255,255,255,0.06); border-radius:12px; padding:10px; cursor:pointer; transition:transform 0.15s;">
+              <img src="${escapeHtml(s.thumbnail || s.thumbnailUrl || "")}" alt="" loading="lazy" style="width:100%; aspect-ratio:1/1; object-fit:cover; border-radius:8px; margin-bottom:8px;" />
+              <div style="font-size:13.5px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(s.title)}</div>
+              <div style="font-size:12px; opacity:0.65; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(artistNames(s))}</div>
+            </div>`
+          )
+          .join("")}
+      </div>`;
   }
 
-  function paintHomeSongs(newSongs, albums = [], suggestedSongs = [], featuredPlaylists = []) {
-    if (state.view !== "home") return;
-    let html = `<div class="kz-anim-in" style="padding: 16px 20px;">`;
+  function renderAlbumCardsGrid(albums = []) {
+    return `
+      <div class="cards-grid" style="display:grid; grid-template-columns:repeat(auto-fill, minmax(150px, 1fr)); gap:14px;">
+        ${albums
+          .map(
+            (a) => `
+            <div class="album-card" data-album-id="${escapeHtml(a.id)}" style="background:rgba(255,255,255,0.04); border:1px solid rgba(255,255,255,0.06); border-radius:12px; padding:10px; cursor:pointer;">
+              <img src="${escapeHtml(a.thumbnail || "")}" alt="" loading="lazy" style="width:100%; aspect-ratio:1/1; object-fit:cover; border-radius:8px; margin-bottom:8px;" />
+              <div style="font-size:13.5px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(a.title)}</div>
+              <div style="font-size:12px; opacity:0.65; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(artistNames(a))} ${a.year ? `· ${escapeHtml(a.year)}` : ""}</div>
+            </div>`
+          )
+          .join("")}
+      </div>`;
+  }
 
-    if (albums.length) {
-      html += `<h2 style="margin-bottom:12px;">New & Featured Albums</h2>
-        <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(155px, 1fr)); gap:14px; margin-bottom:24px;">
-          ${albums.map((alb) => albumCardHtml(alb)).join("")}
-        </div>`;
-    }
+  function renderPlaylistCardsGrid(playlists = []) {
+    return `
+      <div class="cards-grid" style="display:grid; grid-template-columns:repeat(auto-fill, minmax(150px, 1fr)); gap:14px;">
+        ${playlists
+          .map(
+            (p) => `
+            <div class="pl-card" data-yt-pl-id="${escapeHtml(p.id)}" style="background:rgba(255,255,255,0.04); border:1px solid rgba(255,255,255,0.06); border-radius:12px; padding:10px; cursor:pointer;">
+              <img src="${escapeHtml(p.thumbnail || "")}" alt="" loading="lazy" style="width:100%; aspect-ratio:1/1; object-fit:cover; border-radius:8px; margin-bottom:8px;" />
+              <div style="font-size:13.5px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(p.title)}</div>
+              <div style="font-size:12px; opacity:0.65; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(p.author || "Playlist")}</div>
+            </div>`
+          )
+          .join("")}
+      </div>`;
+  }
 
-    if (featuredPlaylists.length) {
-      html += `<h2 style="margin-bottom:12px;">Featured Playlists</h2>
-        <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(155px, 1fr)); gap:14px; margin-bottom:24px;">
-          ${featuredPlaylists
-            .map(
-              (pl) => `
-            <div class="yt-playlist-card" data-yt-pl="${escapeHtml(pl.id)}" style="background:#141414; padding:10px; border-radius:10px; cursor:pointer;">
-              <img src="${escapeHtml(pl.thumbnail)}" alt="" referrerpolicy="no-referrer" style="width:100%; aspect-ratio:1/1; object-fit:cover; border-radius:8px; margin-bottom:8px; background:#1f1f23;" />
-              <div style="font-weight:600; font-size:13px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(pl.title)}</div>
-              <div style="font-size:11.5px; opacity:0.6; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(pl.author || "Playlist")}</div>
-            </div>
-          `
-            )
-            .join("")}
-        </div>`;
-    }
-
-    html += `<h2 style="margin-bottom:12px;">New Songs</h2>
-      <div id="home-new-list" style="margin-bottom:26px;">${newSongs
-        .slice(0, 8)
-        .map((s) => songRowHtml(s))
-        .join("")}</div>`;
-
-    if (state.recentSongs.length) {
-      html += `<h2 style="margin-bottom:12px;">Recently Played</h2>
-        <div id="home-recent-list" style="margin-bottom:26px;">${state.recentSongs
-          .slice(0, 6)
-          .map((s) => songRowHtml(s))
-          .join("")}</div>`;
-    }
-
-    const finalSuggestions = suggestedSongs.length ? suggestedSongs : newSongs.slice(8);
-    if (finalSuggestions.length) {
-      html += `<h2 style="margin-bottom:12px;">Suggested For Your Taste</h2>
-        <div id="home-suggested-list">${finalSuggestions
-          .map((s) => songRowHtml(s))
-          .join("")}</div>`;
-    }
-
-    html += `</div>`;
-    viewRoot.innerHTML = html;
-
-    bindSongListEvents(document.getElementById("home-new-list"), newSongs.slice(0, 8));
-    if (state.recentSongs.length) {
-      bindSongListEvents(document.getElementById("home-recent-list"), state.recentSongs.slice(0, 6));
-    }
-    if (finalSuggestions.length) {
-      bindSongListEvents(document.getElementById("home-suggested-list"), finalSuggestions);
-    }
-    viewRoot.querySelectorAll("[data-yt-alb]").forEach((card) => {
-      card.onclick = () => loadRemoteAlbum(card.dataset.ytAlb);
+  function bindGridEvents(container, songs = []) {
+    container.querySelectorAll("[data-song-idx]").forEach((el) => {
+      el.onclick = () => startQueueAt(songs, Number(el.dataset.songIdx));
     });
-    viewRoot.querySelectorAll("[data-yt-pl]").forEach((card) => {
-      card.onclick = () => loadRemotePlaylist(card.dataset.ytPl);
+    container.querySelectorAll("[data-album-id]").forEach((el) => {
+      el.onclick = () => renderAlbumView(el.dataset.albumId);
+    });
+    container.querySelectorAll("[data-yt-pl-id]").forEach((el) => {
+      el.onclick = () => renderRemotePlaylistView(el.dataset.ytPlId);
     });
   }
 
-    async function renderHomeView() {
+  // --- Home View ---
+  function paintHomeSongs(songs = [], albums = [], suggested = [], playlists = []) {
+    if (!viewRoot) return;
+    viewRoot.innerHTML = `
+      <div style="padding:18px 20px 100px;">
+        ${suggested.length ? `<section style="margin-bottom:26px;"><h2 style="font-size:20px; font-weight:700; margin-bottom:12px;">Picked For You</h2><div id="home-sug-grid">${renderSongCardsGrid(suggested)}</div></section>` : ""}
+        ${songs.length ? `<section style="margin-bottom:26px;"><h2 style="font-size:20px; font-weight:700; margin-bottom:12px;">Trending New Songs</h2><div id="home-songs-grid">${renderSongCardsGrid(songs)}</div></section>` : ""}
+        ${albums.length ? `<section style="margin-bottom:26px;"><h2 style="font-size:20px; font-weight:700; margin-bottom:12px;">New Albums</h2><div id="home-albums-grid">${renderAlbumCardsGrid(albums)}</div></section>` : ""}
+        ${playlists.length ? `<section style="margin-bottom:26px;"><h2 style="font-size:20px; font-weight:700; margin-bottom:12px;">Featured Playlists</h2><div id="home-pl-grid">${renderPlaylistCardsGrid(playlists)}</div></section>` : ""}
+      </div>`;
+
+    const sugEl = document.getElementById("home-sug-grid");
+    if (sugEl) bindGridEvents(sugEl, suggested);
+    const sEl = document.getElementById("home-songs-grid");
+    if (sEl) bindGridEvents(sEl, songs);
+    const aEl = document.getElementById("home-albums-grid");
+    if (aEl) bindGridEvents(aEl, []);
+    const pEl = document.getElementById("home-pl-grid");
+    if (pEl) bindGridEvents(pEl, []);
+  }
+
+  async function renderHomeView() {
     state.view = "home";
     setSearchBarVisible(false);
 
@@ -1390,18 +1365,23 @@
       const freshPlaylists = data.playlists?.length ? data.playlists : plData.playlists || plData.items || [];
       const freshSuggested = (sugData.songs || sugData.items || []).slice(0, 8);
 
-      if (freshSongs.length || freshAlbums.length || freshPlaylists.length) {
+      const finalSongs = freshSongs.length ? freshSongs : cachedSongs;
+      const finalAlbums = freshAlbums.length ? freshAlbums : cachedAlbums;
+      const finalPlaylists = freshPlaylists.length ? freshPlaylists : cachedPlaylists;
+      const finalSuggested = freshSuggested.length ? freshSuggested : cachedSuggested;
+
+      if (finalSongs.length || finalAlbums.length || finalPlaylists.length) {
         localStorage.setItem(
           STORAGE_KEYS.homeCache,
           JSON.stringify({
             ts: Date.now(),
-            songs: freshSongs,
-            albums: freshAlbums,
-            playlists: freshPlaylists,
-            suggested: freshSuggested
+            songs: finalSongs,
+            albums: finalAlbums,
+            playlists: finalPlaylists,
+            suggested: finalSuggested
           })
         );
-        paintHomeSongs(freshSongs, freshAlbums, freshSuggested, freshPlaylists);
+        paintHomeSongs(finalSongs, finalAlbums, finalSuggested, finalPlaylists);
       } else if (!cachedSongs.length) {
         viewRoot.innerHTML = `<div style="padding:24px;"><h2>Songs load nahi hue</h2><p style="opacity:0.7; margin-top:8px;">Ek baar page refresh karein ya Search tab se gaana play karein.</p></div>`;
       }
@@ -1412,98 +1392,21 @@
     }
   }
 
-    viewRoot.innerHTML = `
-      <div class="kz-anim-in" style="padding: 24px 20px;">
-        <h2 style="margin-bottom:8px;">Search Music</h2>
-        <p style="opacity:0.65; font-size:13.5px; margin-bottom:18px;">Upar search bar mein gaana, artist, album ya YouTube playlist link likhein.</p>
-        <div style="display:flex; gap:8px; flex-wrap:wrap;">
-          ${["Trending Hindi 2026", "Arijit Singh Hits", "Lo-fi Chill Beats", "Punjabi Top 50", "Atif Aslam"]
-            .map(
-              (chip) => `<button type="button" class="btn-secondary search-quick-chip" data-q="${chip}" style="border-radius:999px; font-size:12.5px;">${chip}</button>`
-            )
-            .join("")}
-        </div>
-      </div>
-    `;
-    viewRoot.querySelectorAll(".search-quick-chip").forEach((btn) => {
-      btn.onclick = () => {
-        if (searchInput) searchInput.value = btn.dataset.q;
-        executeSearch(btn.dataset.q);
-      };
-    });
-  }
-
-  function paintSearchResults(q, songs, albums, playlists) {
-    if (state.view !== "search") return;
-    if (!songs.length && !albums.length && !playlists.length) {
-      viewRoot.innerHTML = `<div style="padding:24px;"><h2>No results found for "${escapeHtml(q)}"</h2></div>`;
-      return;
-    }
-
-    let html = `<div class="kz-anim-in" style="padding:16px 20px;">
-      <h2 style="margin-bottom:12px;">Songs for "${escapeHtml(q)}"</h2>
-      <div id="search-songs-list">${songs.map((s) => songRowHtml(s)).join("")}</div>`;
-
-    if (albums.length) {
-      html += `<h2 style="margin:24px 0 12px;">Albums</h2>
-        <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(155px, 1fr)); gap:14px;">
-          ${albums.map((alb) => albumCardHtml(alb)).join("")}
-        </div>`;
-    }
-
-    if (playlists.length) {
-      html += `<h2 style="margin:24px 0 12px;">Playlists</h2>
-        <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(155px, 1fr)); gap:14px;">
-          ${playlists
-            .map(
-              (pl) => `
-            <div class="yt-playlist-card" data-yt-pl="${escapeHtml(pl.id)}" style="background:#141414; padding:10px; border-radius:10px; cursor:pointer;">
-              <img src="${escapeHtml(pl.thumbnail)}" alt="" referrerpolicy="no-referrer" style="width:100%; aspect-ratio:1/1; object-fit:cover; border-radius:8px; margin-bottom:8px;" />
-              <div style="font-weight:600; font-size:13px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(pl.title)}</div>
-              <div style="font-size:11.5px; opacity:0.6; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(pl.author || "Playlist")}</div>
-            </div>
-          `
-            )
-            .join("")}
-        </div>`;
-    }
-    html += `</div>`;
-    viewRoot.innerHTML = html;
-
-    bindSongListEvents(document.getElementById("search-songs-list"), songs);
-    viewRoot.querySelectorAll("[data-yt-alb]").forEach((card) => {
-      card.onclick = () => loadRemoteAlbum(card.dataset.ytAlb);
-    });
-    viewRoot.querySelectorAll("[data-yt-pl]").forEach((card) => {
-      card.onclick = () => loadRemotePlaylist(card.dataset.ytPl);
-    });
+  // --- Search View ---
+  function renderSearchLanding() {
+    state.view = "search";
+    setSearchBarVisible(true);
+    viewRoot.innerHTML = `<div style="padding:20px;"><h2 style="font-size:20px; font-weight:700; margin-bottom:8px;">Search Music</h2><p style="opacity:0.65; font-size:13.5px;">Search songs, albums, artists, or playlists using the bar above.</p></div>`;
+    searchInput?.focus();
   }
 
   async function executeSearch(query) {
-    const q = query.trim();
-    if (!q) return;
+    const q = String(query || "").trim();
+    if (!q) return renderSearchLanding();
     state.view = "search";
     setSearchBarVisible(true);
     suggestionsBox?.classList.add("hidden");
-
-    const plMatch = q.match(/[?&]list=([a-zA-Z0-9_-]+)/) || (q.startsWith("PL") && q.length > 10 ? [null, q] : null);
-    if (plMatch && plMatch[1]) {
-      return loadRemotePlaylist(plMatch[1]);
-    }
-
-    const cacheKey = STORAGE_KEYS.searchCachePrefix + q.toLowerCase();
-    let hadCache = false;
-    try {
-      const cached = JSON.parse(localStorage.getItem(cacheKey) || "null");
-      if (cached && (cached.songs?.length || cached.albums?.length || cached.playlists?.length)) {
-        hadCache = true;
-        paintSearchResults(q, cached.songs || [], cached.albums || [], cached.playlists || []);
-      }
-    } catch {}
-
-    if (!hadCache) {
-      viewRoot.innerHTML = `<div style="padding:20px;"><h2>Searching "${escapeHtml(q)}"...</h2></div>`;
-    }
+    viewRoot.innerHTML = `<div style="padding:20px;"><h2>Searching "${escapeHtml(q)}"...</h2></div>`;
 
     try {
       const res = await fetchWithServerMonitor(`${API_BASE}/api/search?q=${encodeURIComponent(q)}`);
@@ -1511,656 +1414,233 @@
       const songs = data.songs || [];
       const albums = data.albums || [];
       const playlists = data.playlists || [];
-      localStorage.setItem(cacheKey, JSON.stringify({ ts: Date.now(), songs, albums, playlists }));
-      paintSearchResults(q, songs, albums, playlists);
-    } catch (err) {
-      if (!hadCache) {
-        viewRoot.innerHTML = `<div style="padding:24px;"><h2>Search waiting for server...</h2><p style="opacity:0.7;">${escapeHtml(err.message)}</p></div>`;
-      }
+
+      viewRoot.innerHTML = `
+        <div style="padding:18px 20px 100px;">
+          ${songs.length ? `<section style="margin-bottom:24px;"><h2 style="font-size:18px; font-weight:700; margin-bottom:10px;">Songs</h2><div id="sr-songs">${renderSongCardsGrid(songs)}</div></section>` : ""}
+          ${albums.length ? `<section style="margin-bottom:24px;"><h2 style="font-size:18px; font-weight:700; margin-bottom:10px;">Albums</h2><div id="sr-albums">${renderAlbumCardsGrid(albums)}</div></section>` : ""}
+          ${playlists.length ? `<section style="margin-bottom:24px;"><h2 style="font-size:18px; font-weight:700; margin-bottom:10px;">Playlists</h2><div id="sr-pls">${renderPlaylistCardsGrid(playlists)}</div></section>` : ""}
+          ${!songs.length && !albums.length && !playlists.length ? `<p style="opacity:0.7;">No results found for "${escapeHtml(q)}".</p>` : ""}
+        </div>`;
+
+      const srSongs = document.getElementById("sr-songs");
+      if (srSongs) bindGridEvents(srSongs, songs);
+      const srAlbums = document.getElementById("sr-albums");
+      if (srAlbums) bindGridEvents(srAlbums, []);
+      const srPls = document.getElementById("sr-pls");
+      if (srPls) bindGridEvents(srPls, []);
+    } catch {
+      viewRoot.innerHTML = `<div style="padding:20px;"><h2>Search failed</h2><p style="opacity:0.7;">Server is waking up, try again in a few seconds.</p></div>`;
     }
   }
 
-  async function loadRemoteAlbum(id) {
-    setSearchBarVisible(false);
+  // --- Album & Playlist Views ---
+  async function renderAlbumView(albumId) {
+    state.view = "album";
     viewRoot.innerHTML = `<div style="padding:20px;"><h2>Loading album...</h2></div>`;
     try {
-      const res = await fetchWithServerMonitor(`${API_BASE}/api/album/${encodeURIComponent(id)}`);
+      const res = await fetchWithServerMonitor(`${API_BASE}/api/album/${encodeURIComponent(albumId)}`);
       const data = await res.json();
       const tracks = data.tracks || [];
-      viewRoot.innerHTML = `
-        <div class="kz-anim-in" style="padding:16px 20px;">
-          <div style="display:flex; align-items:center; gap:16px; margin-bottom:18px;">
-            <img src="${escapeHtml(data.thumbnail)}" alt="" referrerpolicy="no-referrer" style="width:96px; height:96px; border-radius:12px; object-fit:cover; background:#1a1a1a;" />
-            <div>
-              <div style="font-size:11px; text-transform:uppercase; letter-spacing:0.08em; color:#ff5c6c; font-weight:700;">Album</div>
-              <h2 style="margin:4px 0;">${escapeHtml(data.title || "Album")}</h2>
-              <p style="opacity:0.7; font-size:13px;">${escapeHtml(data.artist || "")} · ${tracks.length} tracks</p>
-            </div>
-          </div>
-          <div id="remote-alb-tracks">${tracks.map((s) => songRowHtml(s)).join("")}</div>
-        </div>
-      `;
-      bindSongListEvents(document.getElementById("remote-alb-tracks"), tracks);
+      renderTrackListView(data.title || "Album", data.artist || "", data.thumbnail || "", tracks);
     } catch {
-      viewRoot.innerHTML = `<div style="padding:24px;"><h2>Failed to load album</h2></div>`;
+      viewRoot.innerHTML = `<div style="padding:20px;"><h2>Failed to load album</h2></div>`;
     }
   }
 
-  async function loadRemotePlaylist(id) {
-    setSearchBarVisible(false);
+  async function renderRemotePlaylistView(playlistId) {
+    state.view = "playlist";
     viewRoot.innerHTML = `<div style="padding:20px;"><h2>Loading playlist...</h2></div>`;
     try {
-      const res = await fetchWithServerMonitor(`${API_BASE}/api/playlist/${encodeURIComponent(id)}`);
+      const res = await fetchWithServerMonitor(`${API_BASE}/api/playlist/${encodeURIComponent(playlistId)}`);
       const data = await res.json();
       const tracks = data.tracks || [];
-      viewRoot.innerHTML = `
-        <div class="kz-anim-in" style="padding:16px 20px;">
-          <div style="display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:16px;">
-            <div>
-              <h2 style="margin-bottom:4px;">${escapeHtml(data.title || "Playlist")}</h2>
-              <p style="opacity:0.65; font-size:13px;">${tracks.length} tracks</p>
-            </div>
-            <button type="button" id="import-remote-pl-btn" class="btn-primary">Save to My Playlists</button>
-          </div>
-          <div id="remote-pl-tracks">${tracks.map((s) => songRowHtml(s)).join("")}</div>
-        </div>
-      `;
-      document.getElementById("import-remote-pl-btn")?.addEventListener("click", () => {
-        if (!tracks.length) return;
-        const pl = {
-          id: "pl_" + Date.now(),
-          name: data.title || "Imported Playlist",
-          sourcePlaylistId: id,
-          tracks: [...tracks]
-        };
-        state.playlists.unshift(pl);
-        saveState();
-        showToast(`Saved "${pl.name}" (${tracks.length} songs)`);
-      });
-      bindSongListEvents(document.getElementById("remote-pl-tracks"), tracks);
+      renderTrackListView(data.title || "Playlist", "YouTube Music", "", tracks);
     } catch {
-      viewRoot.innerHTML = `<div style="padding:24px;"><h2>Failed to load playlist</h2></div>`;
+      viewRoot.innerHTML = `<div style="padding:20px;"><h2>Failed to load playlist</h2></div>`;
     }
   }
 
   function renderLikedView() {
     state.view = "liked";
     setSearchBarVisible(false);
-    viewRoot.innerHTML = `
-      <div class="kz-anim-in" style="padding:16px 20px;">
-        <h2 style="margin-bottom:14px;">Liked Songs (${state.likedSongs.length})</h2>
-        <div id="liked-songs-list">
-          ${
-            state.likedSongs.length
-              ? state.likedSongs.map((s) => songRowHtml(s)).join("")
-              : `<p style="opacity:0.65;">No liked songs yet. Click the ♡ button on any song to save it here.</p>`
-          }
-        </div>
-      </div>
-    `;
-    if (state.likedSongs.length) {
-      bindSongListEvents(document.getElementById("liked-songs-list"), state.likedSongs);
-    }
+    renderTrackListView("Liked Songs", `${state.likedSongs.length} songs`, "", state.likedSongs);
   }
 
-  // --- Playlist View with 3-Line Menu + Delete Confirmation Modal ---
   function renderUserPlaylistView(playlistId) {
-    state.view = "playlist";
-    setSearchBarVisible(false);
     const pl = state.playlists.find((p) => p.id === playlistId);
     if (!pl) return renderHomeView();
+    state.view = "playlist";
+    setSearchBarVisible(false);
+    renderTrackListView(pl.name, `${pl.tracks.length} songs`, "", pl.tracks, pl);
+  }
 
+  function renderTrackListView(title, subtitle, cover, tracks = [], userPl = null) {
     viewRoot.innerHTML = `
-      <div class="kz-anim-in" style="padding:16px 20px;">
-        <div style="display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:16px; position:relative;">
+      <div style="padding:20px 20px 100px;">
+        <div style="display:flex; align-items:center; gap:16px; margin-bottom:20px; flex-wrap:wrap;">
+          ${cover ? `<img src="${escapeHtml(cover)}" alt="" style="width:120px; height:120px; border-radius:12px; object-fit:cover;" />` : ""}
           <div>
-            <h2 style="margin-bottom:3px;">${escapeHtml(pl.name)}</h2>
-            <p style="font-size:12.5px; opacity:0.65;">${pl.tracks.length} songs</p>
-          </div>
-
-          <div style="position:relative;">
-            <button
-              type="button"
-              id="pl-3line-menu-btn"
-              class="btn-secondary"
-              aria-label="Playlist options"
-              title="Playlist Settings"
-              style="padding:8px 11px; border-radius:10px; display:inline-flex; align-items:center; justify-content:center;"
-            >
-              <svg viewBox="0 0 24 24" style="width:18px; height:18px;" aria-hidden="true">
-                <path d="M4 6h16M4 12h16M4 18h16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
-              </svg>
-            </button>
-
-            <div
-              id="pl-3line-dropdown"
-              class="hidden kz-anim-in"
-              style="position:absolute; right:0; top:42px; width:205px; background:#141417; border:1px solid rgba(255,255,255,0.12); border-radius:12px; padding:6px; box-shadow:0 14px 34px rgba(0,0,0,0.68); z-index:90;"
-            >
-              <button
-                type="button"
-                id="share-yt-pl-btn"
-                style="width:100%; text-align:left; background:transparent; border:none; color:#fff; padding:9px 11px; border-radius:8px; font-size:13px; cursor:pointer; display:flex; align-items:center; gap:9px;"
-              >
-                <span>Share on YouTube</span>
-              </button>
-
-              <button
-                type="button"
-                id="open-yt-pl-btn"
-                style="width:100%; text-align:left; background:transparent; border:none; color:#fff; padding:9px 11px; border-radius:8px; font-size:13px; cursor:pointer; display:flex; align-items:center; gap:9px;"
-              >
-                <span>Open in YouTube</span>
-              </button>
-
-              <div style="height:1px; background:rgba(255,255,255,0.08); margin:5px 0;"></div>
-
-              <button
-                type="button"
-                id="delete-pl-btn"
-                style="width:100%; text-align:left; background:rgba(225,29,46,0.12); border:none; color:#ff4d5e; font-weight:600; padding:9px 11px; border-radius:8px; font-size:13px; cursor:pointer; display:flex; align-items:center; gap:9px;"
-              >
-                <span>Delete Playlist</span>
-              </button>
+            <h1 style="font-size:24px; font-weight:800; margin-bottom:4px;">${escapeHtml(title)}</h1>
+            <p style="opacity:0.7; font-size:13px; margin-bottom:12px;">${escapeHtml(subtitle)}</p>
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+              ${tracks.length ? `<button id="tl-play-all-btn" class="btn-primary">Play All</button>` : ""}
+              ${userPl ? `<button id="tl-share-btn" class="btn-secondary">Copy YT Link</button>` : ""}
             </div>
           </div>
         </div>
-
-        <div id="user-pl-tracks">
-          ${
-            pl.tracks.length
-              ? pl.tracks.map((s) => songRowHtml(s)).join("")
-              : `<p style="opacity:0.65;">This playlist is empty. Search for songs and click "+" to add them here.</p>`
-          }
+        <div id="tl-rows">
+          ${tracks
+            .map(
+              (t, idx) => `
+              <div data-tl-idx="${idx}" style="display:flex; align-items:center; gap:12px; padding:10px; border-radius:10px; cursor:pointer; border-bottom:1px solid rgba(255,255,255,0.05);">
+                <img src="${escapeHtml(t.thumbnail || t.thumbnailUrl || "")}" alt="" style="width:44px; height:44px; border-radius:6px; object-fit:cover; flex-shrink:0;" />
+                <div style="min-width:0; flex:1;">
+                  <div style="font-size:14px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(t.title)}</div>
+                  <div style="font-size:12px; opacity:0.65; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(artistNames(t))}</div>
+                </div>
+                <div style="font-size:12px; opacity:0.55;">${formatTime(t.durationSeconds || 0)}</div>
+              </div>`
+            )
+            .join("")}
+          ${!tracks.length ? `<p style="opacity:0.6; padding:16px 0;">No tracks here yet.</p>` : ""}
         </div>
-      </div>
+      </div>`;
 
-      <div id="pl-delete-confirm-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" style="z-index:9997;">
-        <div class="modal-card kz-anim-in" style="max-width:360px;">
-          <div class="modal-header">
-            <h2 class="modal-title">Delete Playlist?</h2>
-          </div>
-          <p style="font-size:13.5px; opacity:0.8; margin:12px 0 18px 0; line-height:1.45;">
-            Kya aap sach mein <strong>"${escapeHtml(pl.name)}"</strong> ko delete karna chahte hain? Ye wapas nahi aayegi.
-          </p>
-          <div style="display:flex; justify-content:flex-end; gap:8px;">
-            <button type="button" id="pl-del-cancel-btn" class="btn-secondary">Cancel</button>
-            <button type="button" id="pl-del-confirm-btn" class="btn-primary">Yes, Delete</button>
-          </div>
-        </div>
-      </div>
-    `;
-
-    const menuBtn = document.getElementById("pl-3line-menu-btn");
-    const dropdown = document.getElementById("pl-3line-dropdown");
-
-    menuBtn.onclick = (e) => {
-      e.stopPropagation();
-      dropdown.classList.toggle("hidden");
-    };
-
-    document.addEventListener("click", (e) => {
-      if (!e.target.closest("#pl-3line-dropdown") && !e.target.closest("#pl-3line-menu-btn")) {
-        dropdown?.classList.add("hidden");
+    document.getElementById("tl-play-all-btn")?.addEventListener("click", () => startQueueAt(tracks, 0));
+    document.getElementById("tl-share-btn")?.addEventListener("click", async () => {
+      const url = buildYouTubeShareUrl(userPl);
+      if (url) {
+        try {
+          await navigator.clipboard.writeText(url);
+          showToast("YouTube playlist link copied!");
+        } catch {
+          showToast(url);
+        }
       }
     });
 
-    document.getElementById("share-yt-pl-btn").onclick = async () => {
-      dropdown.classList.add("hidden");
-      const ytUrl = buildYouTubeShareUrl(pl);
-      if (!ytUrl) return showToast("Playlist khali hai, pehle gaane add karein");
-
-      if (navigator.share) {
-        try {
-          await navigator.share({
-            title: `${pl.name} - KZCORD Playlist`,
-            text: `Listen to my playlist "${pl.name}" on YouTube:`,
-            url: ytUrl
-          });
-          return;
-        } catch {}
-      }
-
-      await navigator.clipboard.writeText(ytUrl);
-      showToast("YouTube Playlist link copied! Ab kahin bhi share karein.");
-    };
-
-    document.getElementById("open-yt-pl-btn").onclick = () => {
-      dropdown.classList.add("hidden");
-      const ytUrl = buildYouTubeShareUrl(pl);
-      if (!ytUrl) return showToast("Playlist khali hai");
-      window.open(ytUrl, "_blank", "noopener,noreferrer");
-    };
-
-    const delModal = document.getElementById("pl-delete-confirm-modal");
-    document.getElementById("delete-pl-btn").onclick = () => {
-      dropdown.classList.add("hidden");
-      delModal.classList.remove("hidden");
-    };
-
-    document.getElementById("pl-del-cancel-btn").onclick = () => {
-      delModal.classList.add("hidden");
-    };
-
-    document.getElementById("pl-del-confirm-btn").onclick = () => {
-      delModal.classList.add("hidden");
-      state.playlists = state.playlists.filter((p) => p.id !== pl.id);
-      saveState();
-      showToast(`Deleted "${pl.name}"`);
-      renderHomeView();
-    };
-
-    if (pl.tracks.length) {
-      bindSongListEvents(document.getElementById("user-pl-tracks"), pl.tracks);
-    }
+    viewRoot.querySelectorAll("[data-tl-idx]").forEach((el) => {
+      el.onclick = () => startQueueAt(tracks, Number(el.dataset.tlIdx));
+    });
   }
 
-  const searchForm = document.getElementById("topbar-search-form");
-  if (searchForm) {
-    searchForm.onsubmit = (e) => {
-      e.preventDefault();
-      executeSearch(searchInput?.value || "");
-    };
-  }
+  // --- Wire Core Navigation & Player Controls ---
+  document.getElementById("nav-home")?.addEventListener("click", renderHomeView);
+  document.getElementById("nav-search")?.addEventListener("click", renderSearchLanding);
+  document.getElementById("nav-liked")?.addEventListener("click", renderLikedView);
+  document.getElementById("mob-nav-home")?.addEventListener("click", renderHomeView);
+  document.getElementById("mob-nav-search")?.addEventListener("click", renderSearchLanding);
+  document.getElementById("mob-nav-liked")?.addEventListener("click", renderLikedView);
 
-  let sugTimer = null;
-  if (searchInput) {
-    searchInput.oninput = () => {
-      const q = searchInput.value.trim();
-      searchClearBtn?.classList.toggle("hidden", !q);
-      clearTimeout(sugTimer);
-      if (!q) {
-        suggestionsBox?.classList.add("hidden");
-        return;
-      }
-      sugTimer = setTimeout(async () => {
-        try {
-          const res = await fetch(`${API_BASE}/api/suggest?q=${encodeURIComponent(q)}`);
-          const data = await res.json();
-          if (!data.suggestions?.length) return suggestionsBox?.classList.add("hidden");
-          if (suggestionsBox) {
-            suggestionsBox.innerHTML = data.suggestions
-              .map((s) => `<div class="suggestion-item" style="padding:8px 12px; cursor:pointer;">${escapeHtml(s)}</div>`)
-              .join("");
-            suggestionsBox.classList.remove("hidden");
-            suggestionsBox.querySelectorAll(".suggestion-item").forEach((el) => {
-              el.onclick = () => {
-                searchInput.value = el.textContent;
-                executeSearch(el.textContent);
-              };
-            });
-          }
-        } catch {}
-      }, 250);
-    };
-  }
+  document.getElementById("create-playlist-btn")?.addEventListener("click", () => {
+    const name = prompt("Playlist name:");
+    if (name) createPlaylist(name);
+  });
 
-  if (searchClearBtn) {
-    searchClearBtn.onclick = () => {
-      if (searchInput) searchInput.value = "";
-      searchClearBtn.classList.add("hidden");
+  ["player-play-btn", "mfp-play-btn"].forEach((id) => {
+    document.getElementById(id)?.addEventListener("click", togglePlayPause);
+  });
+  ["player-next-btn", "mfp-next-btn"].forEach((id) => {
+    document.getElementById(id)?.addEventListener("click", playNext);
+  });
+  ["player-prev-btn", "mfp-prev-btn"].forEach((id) => {
+    document.getElementById(id)?.addEventListener("click", playPrev);
+  });
+  ["player-like-btn", "mfp-like-btn"].forEach((id) => {
+    document.getElementById(id)?.addEventListener("click", () => toggleLike(state.queue[state.currentIndex]));
+  });
+  ["player-progress", "mfp-progress"].forEach((id) => {
+    document.getElementById(id)?.addEventListener("input", (e) => handleSeekInput(e.target.value));
+  });
+  document.getElementById("player-volume")?.addEventListener("input", (e) => setMasterVolumeBoost(e.target.value));
+  document.getElementById("player-queue-btn")?.addEventListener("click", () => {
+    document.getElementById("queue-panel")?.classList.toggle("open");
+  });
+  document.getElementById("queue-close-btn")?.addEventListener("click", () => {
+    document.getElementById("queue-panel")?.classList.remove("open");
+  });
+
+  let suggestTimer = null;
+  searchInput?.addEventListener("input", (e) => {
+    const q = e.target.value.trim();
+    searchClearBtn?.classList.toggle("hidden", !q);
+    clearTimeout(suggestTimer);
+    if (!q) {
       suggestionsBox?.classList.add("hidden");
-    };
-  }
-
-  document.querySelectorAll("[data-nav]").forEach((btn) => {
-    btn.onclick = () => {
-      const nav = btn.dataset.nav;
-      document.querySelectorAll("[data-nav]").forEach((b) => b.classList.toggle("active", b.dataset.nav === nav));
-      if (nav === "home") renderHomeView();
-      else if (nav === "search") renderSearchLanding();
-      else if (nav === "liked") renderLikedView();
-      else if (nav === "library") {
-        if (state.playlists.length) renderUserPlaylistView(state.playlists[0].id);
-        else {
-          const name = prompt("Enter new playlist name:");
-          if (name) createPlaylist(name);
-        }
-      }
-    };
-  });
-
-  document.getElementById("brand-home-btn")?.addEventListener("click", renderHomeView);
-
-  const modal = document.getElementById("playlist-modal");
-  const modalInput = document.getElementById("modal-input");
-  document.getElementById("new-playlist-btn")?.addEventListener("click", () => {
-    if (modalInput) modalInput.value = "";
-    modal?.classList.remove("hidden");
-    modalInput?.focus();
-  });
-  document.getElementById("modal-close-btn")?.addEventListener("click", () => modal?.classList.add("hidden"));
-  document.getElementById("modal-cancel-btn")?.addEventListener("click", () => modal?.classList.add("hidden"));
-  document.getElementById("modal-form")?.addEventListener("submit", (e) => {
-    e.preventDefault();
-    if (modalInput) createPlaylist(modalInput.value);
-    modal?.classList.add("hidden");
-  });
-
-  function togglePlay() {
-    hideMobileUnmuteBar();
-    if (state.engine === "yt" && ytPlayer?.getPlayerState) {
-      const st = ytPlayer.getPlayerState();
-      if (st === window.YT.PlayerState.PLAYING) {
-        userIntentPlaying = false;
-        ytPlayer.pauseVideo();
-        audio?.pause();
-        syncPlayPauseIcons(false);
-        broadcastCurrentPlayPause(false);
-      } else {
-        userIntentPlaying = true;
-        audio?.play().catch(() => {});
-        ytPlayer.playVideo();
-        syncPlayPauseIcons(true);
-        broadcastCurrentPlayPause(true);
-      }
       return;
     }
-    if (!audio?.src && state.queue[state.currentIndex]) {
-      playCurrentTrack(0, true);
-      return;
-    }
-    if (!audio?.src) return;
-    if (audio.paused) {
-      userIntentPlaying = true;
-      audio
-        .play()
-        .then(() => {
-          syncPlayPauseIcons(true);
-          broadcastCurrentPlayPause(true);
-        })
-        .catch(() => {});
-    } else {
-      userIntentPlaying = false;
-      audio.pause();
-      syncPlayPauseIcons(false);
-      broadcastCurrentPlayPause(false);
-    }
-  }
-
-  function broadcastCurrentPlayPause(isPlaying) {
-    if (isApplyingRemotePartySync || typeof window.kzSendPartyControl !== "function") return;
-    const posMs = Math.floor((state.engine === "yt" ? ytPlayer?.getCurrentTime?.() || 0 : audio?.currentTime || 0) * 1000);
-    window.kzSendPartyControl({
-      action: isPlaying ? "play" : "pause",
-      positionMs: posMs
-    });
-  }
-
-  document.getElementById("player-play-btn")?.addEventListener("click", togglePlay);
-  document.getElementById("mobile-mini-play")?.addEventListener("click", togglePlay);
-  document.getElementById("mfp-play-btn")?.addEventListener("click", togglePlay);
-
-  // --- Endless Taste-Based Recommendation Radio ---
-  async function playRecommendedNextTrack(lastTrack) {
-    if (state.prefetchedNextTracks.length) {
-      const nextTrack = state.prefetchedNextTracks.shift();
-      state.queue.push(nextTrack);
-      state.currentIndex = state.queue.length - 1;
-      showToast(`Radio: ${nextTrack.title}`);
-      await playCurrentTrack(0, true);
-      return;
-    }
-
-    const localPool = [...state.likedSongs, ...state.recentSongs].filter(
-      (s) => s && s.id && s.id !== lastTrack?.id
-    );
-    if (localPool.length) {
-      const randomLocal = localPool[Math.floor(Math.random() * localPool.length)];
-      state.queue.push(randomLocal);
-      state.currentIndex = state.queue.length - 1;
-      showToast(`Up Next: ${randomLocal.title}`);
-      await playCurrentTrack(0, true);
-      prefetchRecommendedTracks(randomLocal);
-      return;
-    }
-
-    if (!lastTrack) return;
-    await prefetchRecommendedTracks(lastTrack);
-    if (state.prefetchedNextTracks.length) {
-      const nextTrack = state.prefetchedNextTracks.shift();
-      state.queue.push(nextTrack);
-      state.currentIndex = state.queue.length - 1;
-      await playCurrentTrack(0, true);
-    }
-  }
-
-  function playNext() {
-    if (!state.queue.length) return;
-    if (state.shuffle && state.queue.length > 1) {
-      state.currentIndex = Math.floor(Math.random() * state.queue.length);
-      playCurrentTrack(0, true);
-      return;
-    }
-    if (state.currentIndex + 1 < state.queue.length) {
-      state.currentIndex += 1;
-      playCurrentTrack(0, true);
-    } else if (state.repeat === "all") {
-      state.currentIndex = 0;
-      playCurrentTrack(0, true);
-    } else {
-      playRecommendedNextTrack(state.queue[state.currentIndex]);
-    }
-  }
-
-  function playPrev() {
-    if (!state.queue.length) return;
-    state.currentIndex = (state.currentIndex - 1 + state.queue.length) % state.queue.length;
-    playCurrentTrack(0, true);
-  }
-
-  function handleTrackEnded() {
-    if (state.repeat === "one") {
-      if (state.engine === "yt" && ytPlayer?.seekTo) {
-        ytPlayer.seekTo(0, true);
-        ytPlayer.playVideo();
-      } else if (audio) {
-        audio.currentTime = 0;
-        audio.play();
-      }
-    } else {
-      playNext();
-    }
-  }
-
-  document.getElementById("player-next-btn")?.addEventListener("click", playNext);
-  document.getElementById("mfp-next-btn")?.addEventListener("click", playNext);
-  document.getElementById("player-prev-btn")?.addEventListener("click", playPrev);
-  document.getElementById("mfp-prev-btn")?.addEventListener("click", playPrev);
-
-  document.getElementById("player-shuffle-btn")?.addEventListener("click", (e) => {
-    state.shuffle = !state.shuffle;
-    e.currentTarget.style.color = state.shuffle ? "#e11d2e" : "inherit";
-    const mShuf = document.getElementById("mfp-shuffle-btn");
-    if (mShuf) mShuf.style.color = state.shuffle ? "#e11d2e" : "inherit";
-  });
-
-  document.getElementById("mfp-shuffle-btn")?.addEventListener("click", () => {
-    document.getElementById("player-shuffle-btn")?.click();
-  });
-
-  document.getElementById("player-repeat-btn")?.addEventListener("click", (e) => {
-    state.repeat = state.repeat === "off" ? "all" : state.repeat === "all" ? "one" : "off";
-    const active = state.repeat !== "off";
-    e.currentTarget.style.color = active ? "#e11d2e" : "inherit";
-    const mRep = document.getElementById("mfp-repeat-btn");
-    if (mRep) mRep.style.color = active ? "#e11d2e" : "inherit";
-    document.getElementById("player-repeat-one")?.classList.toggle("hidden", state.repeat !== "one");
-    document.getElementById("mfp-repeat-one")?.classList.toggle("hidden", state.repeat !== "one");
-  });
-
-  document.getElementById("mfp-repeat-btn")?.addEventListener("click", () => {
-    document.getElementById("player-repeat-btn")?.click();
-  });
-
-  if (audio) {
-    audio.ontimeupdate = () => {
-      if (state.engine !== "html5") return;
-      const cur = audio.currentTime || 0;
-      const dur = audio.duration || 0;
-      updateProgressUI(cur, dur);
-      if (dur > 10 && dur - cur <= 15) {
-        prefetchRecommendedTracks(state.queue[state.currentIndex]);
-      }
-      if (dur > 8 && dur - cur <= 1.2 && !trackTransitionLock) {
-        trackTransitionLock = true;
-        handleTrackEnded();
-      }
-    };
-  }
-
-  function handleSeekInput(pct) {
-    let dur = 0;
-    if (state.engine === "yt" && ytPlayer?.getDuration) {
-      dur = ytPlayer.getDuration() || 0;
-      if (dur) ytPlayer.seekTo((pct / 100) * dur, true);
-    } else if (audio?.duration) {
-      dur = audio.duration;
-      audio.currentTime = (pct / 100) * dur;
-    }
-    if (!isApplyingRemotePartySync && dur > 0 && typeof window.kzSendPartyControl === "function") {
-      window.kzSendPartyControl({
-        action: "seek",
-        positionMs: Math.floor((pct / 100) * dur * 1000)
-      });
-    }
-  }
-
-  document.getElementById("player-seek")?.addEventListener("input", (e) => handleSeekInput(Number(e.target.value)));
-  document.getElementById("mfp-seek")?.addEventListener("input", (e) => handleSeekInput(Number(e.target.value)));
-
-  const volSlider = document.getElementById("player-volume");
-  if (volSlider) {
-    volSlider.oninput = () => setMasterVolumeBoost(volSlider.value);
-  }
-
-  ["player-like-btn", "mobile-mini-like", "mfp-like-btn"].forEach((id) => {
-    const btn = document.getElementById(id);
-    if (btn) btn.onclick = () => toggleLike(state.queue[state.currentIndex]);
-  });
-
-  const queuePanel = document.getElementById("queue-panel");
-  document.getElementById("player-queue-btn")?.addEventListener("click", () => queuePanel?.classList.toggle("open"));
-  document.getElementById("queue-close-btn")?.addEventListener("click", () => queuePanel?.classList.remove("open"));
-  document.getElementById("queue-clear-btn")?.addEventListener("click", () => {
-    state.queue = [];
-    state.currentIndex = -1;
-    renderQueue();
-    showToast("Queue cleared");
-  });
-
-  // --- Mobile Audio Unlock & Party Sync Bridge ---
-  function showMobileUnmuteBar() {
-    let bar = document.getElementById("kz-mobile-unmute-bar");
-    if (!bar) {
-      bar = document.createElement("button");
-      bar.id = "kz-mobile-unmute-bar";
-      bar.type = "button";
-      bar.textContent = "🔊 Tap here to start Party Audio";
-      bar.style.cssText =
-        "position:fixed;bottom:76px;left:50%;transform:translateX(-50%);z-index:9997;background:#e11d2e;color:#fff;border:none;border-radius:999px;padding:10px 20px;font-size:13.5px;font-weight:700;box-shadow:0 8px 24px rgba(0,0,0,0.65);cursor:pointer;";
-      bar.onclick = () => {
-        window.__kzUnlockMobileAudio();
-        bar.remove();
-        if (pendingPartySyncState) {
-          window.__kzApplyPartySync(pendingPartySyncState);
-        } else {
-          togglePlay();
-        }
-      };
-      document.body.appendChild(bar);
-    }
-  }
-
-  function hideMobileUnmuteBar() {
-    document.getElementById("kz-mobile-unmute-bar")?.remove();
-  }
-
-  window.__kzUnlockMobileAudio = function () {
-    initWebAudioEq();
-    try {
-      if (audio) {
-        audio.muted = false;
-        setMasterVolumeBoost(state.volumeBoost);
-        const p = audio.play();
-        if (p && typeof p.then === "function") {
-          p.then(() => {
-            if (!state.queue.length) audio.pause();
-          }).catch(() => {});
-        }
-      }
-    } catch {}
-    ensureYtPlayer().then((player) => {
+    suggestTimer = setTimeout(async () => {
       try {
-        player.unMute();
-        player.setVolume(Math.min(100, Math.round(state.volumeBoost * 100)));
+        const res = await fetch(`${API_BASE}/api/suggest?q=${encodeURIComponent(q)}`);
+        const data = await res.json();
+        const items = data.suggestions || [];
+        if (!items.length || !suggestionsBox) {
+          suggestionsBox?.classList.add("hidden");
+          return;
+        }
+        suggestionsBox.innerHTML = items
+          .map((s) => `<div class="suggest-item" data-sug="${escapeHtml(s)}" style="padding:8px 12px; cursor:pointer; font-size:13px;">${escapeHtml(s)}</div>`)
+          .join("");
+        suggestionsBox.classList.remove("hidden");
+        suggestionsBox.querySelectorAll("[data-sug]").forEach((el) => {
+          el.onclick = () => {
+            searchInput.value = el.dataset.sug;
+            executeSearch(el.dataset.sug);
+          };
+        });
       } catch {}
-    });
+    }, 250);
+  });
+
+  searchInput?.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") executeSearch(searchInput.value);
+  });
+  searchClearBtn?.addEventListener("click", () => {
+    if (searchInput) searchInput.value = "";
+    searchClearBtn.classList.add("hidden");
+    suggestionsBox?.classList.add("hidden");
+  });
+
+  // --- Global Hooks for Party Sync & Audio Unlock ---
+  window.__kzUnlockMobileAudio = () => {
+    initWebAudioEq();
+    if (audioCtx && audioCtx.state === "suspended") audioCtx.resume().catch(() => {});
+    ensureYtPlayer().catch(() => {});
   };
 
   window.__kzGetCurrentTrack = () => state.queue[state.currentIndex] || null;
 
-  window.__kzApplyPartySync = async (partyData) => {
-    pendingPartySyncState = partyData;
+  window.__kzApplyPartySync = async (playback) => {
+    if (!playback || !playback.track) return;
     isApplyingRemotePartySync = true;
     try {
-      const incoming = partyData.track;
-      const current = state.queue[state.currentIndex];
+      const targetTrack = playback.track;
+      const curTrack = state.queue[state.currentIndex];
+      const posSec = Math.max(0, Number(playback.positionSec) || 0);
 
-      if (Array.isArray(partyData.queue) && partyData.queue.length) {
-        state.queue = partyData.queue;
-      }
-
-      if (!current || current.id !== incoming.id) {
-        const idx = state.queue.findIndex((t) => t.id === incoming.id);
-        if (idx >= 0) {
-          state.currentIndex = idx;
+      if (!curTrack || curTrack.id !== targetTrack.id) {
+        if (Array.isArray(playback.queue) && playback.queue.length) {
+          state.queue = playback.queue;
+          state.currentIndex = Math.max(0, playback.queue.findIndex((t) => t.id === targetTrack.id));
         } else {
-          state.queue = [incoming];
+          state.queue = [targetTrack];
           state.currentIndex = 0;
         }
-        await playCurrentTrack(partyData.positionSec || 0, Boolean(partyData.isPlaying));
-      }
-
-      if (partyData.isPlaying) {
-        userIntentPlaying = true;
-        if (state.engine === "yt" && ytPlayer?.playVideo) {
-          ytPlayer.unMute?.();
-          ytPlayer.playVideo();
-          syncPlayPauseIcons(true);
-          setTimeout(() => {
-            const st = ytPlayer?.getPlayerState?.();
-            if (st !== window.YT?.PlayerState?.PLAYING && st !== window.YT?.PlayerState?.BUFFERING) {
-              showMobileUnmuteBar();
-            } else {
-              hideMobileUnmuteBar();
-            }
-          }, 900);
-        } else if (audio) {
-          audio.muted = false;
-          audio
-            .play()
-            .then(() => {
-              syncPlayPauseIcons(true);
-              hideMobileUnmuteBar();
-            })
-            .catch(() => {
-              showMobileUnmuteBar();
-            });
-        }
+        await playCurrentTrack(posSec, Boolean(playback.isPlaying));
       } else {
-        userIntentPlaying = false;
-        if (state.engine === "yt" && ytPlayer?.pauseVideo) ytPlayer.pauseVideo();
-        else audio?.pause();
-        syncPlayPauseIcons(false);
-        hideMobileUnmuteBar();
-      }
-
-      if (typeof partyData.positionSec === "number") {
-        const curPos = state.engine === "yt" ? ytPlayer?.getCurrentTime?.() || 0 : audio?.currentTime || 0;
-        if (Math.abs(curPos - partyData.positionSec) > 2.5) {
-          if (state.engine === "yt" && ytPlayer?.seekTo) ytPlayer.seekTo(partyData.positionSec, true);
-          else if (audio) audio.currentTime = partyData.positionSec;
+        const localSec = state.engine === "yt" ? ytPlayer?.getCurrentTime?.() || 0 : audio?.currentTime || 0;
+        if (Math.abs(localSec - posSec) > 2.5 && ytPlayer?.seekTo) {
+          ytPlayer.seekTo(posSec, true);
+        }
+        if (playback.isPlaying && !userIntentPlaying) {
+          userIntentPlaying = true;
+          ytPlayer?.playVideo?.();
+          syncPlayPauseIcons(true);
+        } else if (!playback.isPlaying && userIntentPlaying) {
+          userIntentPlaying = false;
+          ytPlayer?.pauseVideo?.();
+          syncPlayPauseIcons(false);
         }
       }
     } finally {
@@ -2170,51 +1650,21 @@
     }
   };
 
-  // --- Keep Mobile Background Audio Playing When Minimized / Locked ---
-  document.addEventListener("visibilitychange", () => {
-    if (document.hidden && userIntentPlaying) {
-      if (audioCtx && audioCtx.state === "suspended") {
-        audioCtx.resume().catch(() => {});
-      }
-      if (state.engine === "html5" && audio?.paused) {
-        audio.play().catch(() => {});
-      } else if (state.engine === "yt" && ytPlayer?.playVideo) {
-        try {
-          audio?.play().catch(() => {});
-          ytPlayer.playVideo();
-        } catch {}
-      }
-    }
-  });
-
-  // --- Restore Last Played Song on Revisit ---
-  function restoreLastSessionOnLoad() {
-    try {
-      const saved = JSON.parse(localStorage.getItem(STORAGE_KEYS.lastSession) || "null");
-      if (saved && saved.track) {
-        state.queue = Array.isArray(saved.queue) && saved.queue.length ? saved.queue : [saved.track];
-        state.currentIndex =
-          typeof saved.currentIndex === "number" && saved.currentIndex >= 0 && saved.currentIndex < state.queue.length
-            ? saved.currentIndex
-            : 0;
-        const resumeSec = Number(saved.positionSec) || 0;
-        updateNowPlayingUI(state.queue[state.currentIndex]);
-        renderQueue();
-        updateProgressUI(resumeSec, state.queue[state.currentIndex].durationSeconds || 0);
-        playCurrentTrack(resumeSec, true).catch(() => {});
-      }
-    } catch {}
-  }
-
-  // Keep Render backend awake every 10 minutes while site is open
-  fetchWithServerMonitor(`${API_BASE}/api/health`).catch(() => {});
-  setInterval(() => {
-    fetch(`${API_BASE}/api/health`).catch(() => {});
-  }, 10 * 60 * 1000);
-
-  applyEqAndSpeed();
-  ensureYtPlayer();
+  // --- Restore Last Session & Boot Home ---
   renderSidebar();
   renderHomeView();
-  restoreLastSessionOnLoad();
+  applyEqAndSpeed();
+
+  try {
+    const rawSession = localStorage.getItem(STORAGE_KEYS.lastSession);
+    if (rawSession) {
+      const sess = JSON.parse(rawSession);
+      if (sess?.queue?.length && sess.track) {
+        state.queue = sess.queue;
+        state.currentIndex = Math.max(0, Math.min(sess.currentIndex || 0, sess.queue.length - 1));
+        updateNowPlayingUI(sess.track);
+        renderQueue();
+      }
+    }
+  } catch {}
 })();

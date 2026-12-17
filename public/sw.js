@@ -1,4 +1,4 @@
-const CACHE_NAME = "kzcord-static-v1.1";
+const CACHE_NAME = "kzcord-static-v1.2";
 const STATIC_ASSETS = [
   "/",
   "/index.html",
@@ -6,7 +6,6 @@ const STATIC_ASSETS = [
   "/app.js",
   "/party-sync.js",
   "/firebase-sync.js",
-  "/yt-audio.js",
   "/manifest.json"
 ];
 
@@ -45,7 +44,7 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Network-first so Version 1.1 updates appear immediately, with offline cache fallback
+  // Network-first so Version 1.2 updates appear immediately, with offline cache fallback
   event.respondWith(
     fetch(req)
       .then((networkRes) => {
@@ -58,3 +57,6 @@ self.addEventListener("fetch", (event) => {
       .catch(() => caches.match(req).then((cached) => cached || caches.match("/index.html")))
   );
 });
+```[cite: 9]
+
+Ise **`public/sw.js`** mein save karke GitHub par push kar dein—deploy hone ke baad purana cache automatically clear ho jayega.

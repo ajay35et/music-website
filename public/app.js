@@ -1077,7 +1077,7 @@
     await playCurrentTrack(0, true);
   }
 
-  async function playCurrentTrack(startSec = 0, autoStart = true) {
+   async function playCurrentTrack(startSec = 0, autoStart = true) {
     const track = state.queue[state.currentIndex];
     if (!track) return;
 
@@ -1107,82 +1107,20 @@
       audioCtx.resume().catch(() => {});
     }
 
-    stopYtTicker();
-    if (ytPlayer?.stopVideo) {
-      try {
-        ytPlayer.stopVideo();
-      } catch {}
-    }
-
-    state.engine = "html5";
-    const streamUrl = `${API_BASE}/api/stream/${encodeURIComponent(track.id)}`;
-    let switchedToFallback = false;
-
-    const triggerFallback = () => {
-      if (switchedToFallback) return;
-      switchedToFallback = true;
-      if (autoStart) {
-        playViaYtFallback(track.id, startSec);
+    if (!autoStart) {
+      stopYtTicker();
+      if (ytPlayer?.pauseVideo) {
+        try { ytPlayer.pauseVideo(); } catch {}
       }
-    };
-
-    const targetVol = Math.min(1, state.volumeBoost || 1.0);
-    if (audio) {
-      audio.loop = false;
-      audio.onerror = triggerFallback;
-      audio.onended = () => {
-        if (state.engine === "html5" && !trackTransitionLock) {
-          trackTransitionLock = true;
-          handleTrackEnded();
-        }
-      };
-      audio.pause();
-      audio.defaultPlaybackRate = state.speed;
-      audio.playbackRate = state.speed;
-      audio.src = streamUrl;
-      audio.load();
-      if (startSec > 0) {
-        audio.currentTime = startSec;
-      }
-    }
-
-    if (!autoStart || !audio) {
       syncPlayPauseIcons(false);
       updateProgressUI(startSec, track.durationSeconds || 0);
       return;
     }
 
-    audio.volume = state.crossfadeSec > 0 ? 0.08 : targetVol;
-
-    // 1.5s fast fallback so switching songs never waits 10 seconds
-    const fastStartGuard = setTimeout(() => {
-      if (state.engine === "html5" && audio.paused && !switchedToFallback) {
-        triggerFallback();
-      }
-    }, 1500);
-
-    try {
-      await audio.play();
-      clearTimeout(fastStartGuard);
-      syncPlayPauseIcons(true);
-      setupMediaSession(track);
-      hideMobileUnmuteBar();
-      if (state.crossfadeSec > 0) {
-        const steps = 10;
-        const stepMs = Math.min(2000, state.crossfadeSec * 500) / steps;
-        let curStep = 0;
-        const fadeTimer = setInterval(() => {
-          curStep += 1;
-          audio.volume = Math.min(targetVol, (targetVol * curStep) / steps);
-          if (curStep >= steps) clearInterval(fadeTimer);
-        }, stepMs);
-      }
-    } catch {
-      clearTimeout(fastStartGuard);
-      audio.volume = targetVol;
-      triggerFallback();
-    }
+    // Seedha YouTube IFrame Engine (No 404 wait, preserves click gesture for instant autoplay)
+    await playViaYtFallback(track.id, startSec);
   }
+
 
   function updateNowPlayingUI(track) {
     // Bottom player bar aur mobile navigation ko unhide karein

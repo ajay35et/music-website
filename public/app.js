@@ -1344,7 +1344,7 @@
     });
   }
 
-  async function renderHomeView() {
+    async function renderHomeView() {
     state.view = "home";
     setSearchBarVisible(false);
 
@@ -1373,30 +1373,22 @@
     const tasteQuery = buildTasteRecommendationQuery(state.recentSongs[0] || state.likedSongs[0]);
 
     try {
-      const [allRes, albRes, plRes, sugRes] = await Promise.all([
-        fetchWithServerMonitor(`${API_BASE}/api/search?q=new+hindi+songs+2026`),
-        fetch(`${API_BASE}/api/search?q=new+bollywood+album+2026&type=album`).catch(() => null),
-        fetch(`${API_BASE}/api/search?q=top+hindi+hits+playlist+2026&type=playlist`).catch(() => null),
-        fetch(`${API_BASE}/api/search?q=${encodeURIComponent(tasteQuery)}&type=song`).catch(() => null)
+      const [allSettled, albSettled, plSettled, sugSettled] = await Promise.allSettled([
+        fetchWithServerMonitor(`${API_BASE}/api/search?q=new+hindi+songs+2026`).then((r) => r.json()),
+        fetch(`${API_BASE}/api/search?q=new+bollywood+album+2026&type=album`).then((r) => r.json()),
+        fetch(`${API_BASE}/api/search?q=top+hindi+hits+playlist+2026&type=playlist`).then((r) => r.json()),
+        fetch(`${API_BASE}/api/search?q=${encodeURIComponent(tasteQuery)}&type=song`).then((r) => r.json())
       ]);
-      const data = await allRes.json();
-      const freshSongs = data.songs || [];
-      let freshAlbums = data.albums || [];
-      let freshPlaylists = data.playlists || [];
-      let freshSuggested = [];
 
-      if (!freshAlbums.length && albRes && albRes.ok) {
-        const albData = await albRes.json();
-        freshAlbums = albData.albums || albData.items || [];
-      }
-      if (!freshPlaylists.length && plRes && plRes.ok) {
-        const plData = await plRes.json();
-        freshPlaylists = plData.playlists || plData.items || [];
-      }
-      if (sugRes && sugRes.ok) {
-        const sugData = await sugRes.json();
-        freshSuggested = (sugData.songs || sugData.items || []).slice(0, 8);
-      }
+      const data = allSettled.status === "fulfilled" ? allSettled.value : {};
+      const albData = albSettled.status === "fulfilled" ? albSettled.value : {};
+      const plData = plSettled.status === "fulfilled" ? plSettled.value : {};
+      const sugData = sugSettled.status === "fulfilled" ? sugSettled.value : {};
+
+      const freshSongs = data.songs || [];
+      const freshAlbums = data.albums?.length ? data.albums : albData.albums || albData.items || [];
+      const freshPlaylists = data.playlists?.length ? data.playlists : plData.playlists || plData.items || [];
+      const freshSuggested = (sugData.songs || sugData.items || []).slice(0, 8);
 
       if (freshSongs.length || freshAlbums.length || freshPlaylists.length) {
         localStorage.setItem(
@@ -1410,23 +1402,15 @@
           })
         );
         paintHomeSongs(freshSongs, freshAlbums, freshSuggested, freshPlaylists);
+      } else if (!cachedSongs.length) {
+        viewRoot.innerHTML = `<div style="padding:24px;"><h2>Songs load nahi hue</h2><p style="opacity:0.7; margin-top:8px;">Ek baar page refresh karein ya Search tab se gaana play karein.</p></div>`;
       }
     } catch {
       if (!cachedSongs.length) {
-        viewRoot.innerHTML = `<div style="padding:24px;"><h2>Server is waking up...</h2><p style="opacity:0.7; margin-top:8px;">Please wait for the reboot countdown above to finish, or play from Liked Songs / Playlists.</p></div>`;
+        viewRoot.innerHTML = `<div style="padding:24px;"><h2>Server is waking up...</h2><p style="opacity:0.7; margin-top:8px;">Please wait a few seconds and refresh.</p></div>`;
       }
     }
   }
-
-  function renderSearchLanding() {
-    state.view = "search";
-    setSearchBarVisible(true);
-    setTimeout(() => searchInput?.focus(), 60);
-
-    if (searchInput?.value.trim()) {
-      executeSearch(searchInput.value);
-      return;
-    }
 
     viewRoot.innerHTML = `
       <div class="kz-anim-in" style="padding: 24px 20px;">

@@ -568,7 +568,7 @@
     }
   }
 
-  // --- Built-in YouTube IFrame Audio Engine ---
+  // --- Built-in YouTube IFrame Audio Engine (200x200 off-screen to avoid browser throttle) ---
   let ytPlayer = null;
   let ytReadyPromise = null;
   let ytProgressTimer = null;
@@ -587,7 +587,7 @@
         holder = document.createElement("div");
         holder.id = "kzcord-yt-hidden-host";
         holder.style.cssText =
-          "position:fixed;width:1px;height:1px;opacity:0.01;pointer-events:none;bottom:0;right:0;z-index:-1;";
+          "position:fixed;width:200px;height:200px;left:-9999px;top:-9999px;opacity:1;pointer-events:none;z-index:-1;";
         const inner = document.createElement("div");
         inner.id = "kzcord-yt-iframe-target";
         holder.appendChild(inner);
@@ -596,8 +596,8 @@
 
       const createInstance = () => {
         ytPlayer = new window.YT.Player("kzcord-yt-iframe-target", {
-          height: "1",
-          width: "1",
+          height: "200",
+          width: "200",
           playerVars: {
             autoplay: 1,
             controls: 0,
@@ -605,8 +605,7 @@
             fs: 0,
             modestbranding: 1,
             playsinline: 1,
-            rel: 0,
-            origin: window.location.origin
+            rel: 0
           },
           events: {
             onReady: () => {
@@ -615,6 +614,7 @@
               resolve(ytPlayer);
             },
             onStateChange: (ev) => {
+              console.log("[YT State]:", ev.data);
               if (state.engine !== "yt") return;
               if (ev.data === window.YT.PlayerState.PLAYING) {
                 trackTransitionLock = false;
@@ -633,10 +633,11 @@
                 }
               }
             },
-            onError: () => {
+            onError: (ev) => {
+              console.error("[YT Error]:", ev.data);
+              showToast(`YouTube Error ${ev.data} — next track`);
               if (state.engine === "yt" && !trackTransitionLock) {
                 trackTransitionLock = true;
-                showToast("Track restricted. Auto-playing next...");
                 handleTrackEnded();
               }
             }

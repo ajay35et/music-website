@@ -10,6 +10,6 @@
     "cors": "^2.8.5",
     "express": "^4.21.2",
     "ws": "^8.18.0",
-    "youtubei.js": "^13.4.0"
+    "youtubei.js": "latest"
   }
 }

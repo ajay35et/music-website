@@ -1370,6 +1370,11 @@
       const finalPlaylists = freshPlaylists.length ? freshPlaylists : cachedPlaylists;
       const finalSuggested = freshSuggested.length ? freshSuggested : cachedSuggested;
 
+      const errDebug = [allSettled, albSettled, plSettled]
+        .filter((s) => s.status === "rejected")
+        .map((s) => s.reason?.message || String(s.reason))
+        .join(" | ");
+
       if (finalSongs.length || finalAlbums.length || finalPlaylists.length) {
         localStorage.setItem(
           STORAGE_KEYS.homeCache,
@@ -1383,11 +1388,19 @@
         );
         paintHomeSongs(finalSongs, finalAlbums, finalSuggested, finalPlaylists);
       } else if (!cachedSongs.length) {
-        viewRoot.innerHTML = `<div style="padding:24px;"><h2>Songs load nahi hue</h2><p style="opacity:0.7; margin-top:8px;">Ek baar page refresh karein ya Search tab se gaana play karein.</p></div>`;
+        viewRoot.innerHTML = `<div style="padding:24px;">
+          <h2>Songs load nahi hue</h2>
+          <p style="opacity:0.75; margin-top:8px; font-size:13px;">Debug: ${escapeHtml(errDebug || "API ne empty response bheja")}</p>
+          <button onclick="localStorage.removeItem('kzcord_cache_home_v5'); location.reload();" style="margin-top:14px; padding:10px 16px; border-radius:8px; background:#e11d2e; color:#fff; border:none; cursor:pointer;">Retry</button>
+        </div>`;
       }
-    } catch {
+    } catch (err) {
       if (!cachedSongs.length) {
-        viewRoot.innerHTML = `<div style="padding:24px;"><h2>Server is waking up...</h2><p style="opacity:0.7; margin-top:8px;">Please wait a few seconds and refresh.</p></div>`;
+        viewRoot.innerHTML = `<div style="padding:24px;">
+          <h2>Server is waking up...</h2>
+          <p style="opacity:0.7; margin-top:8px; font-size:13px;">Debug: ${escapeHtml(err?.message || "Network error")}</p>
+          <button onclick="location.reload();" style="margin-top:14px; padding:10px 16px; border-radius:8px; background:#e11d2e; color:#fff; border:none; cursor:pointer;">Retry</button>
+        </div>`;
       }
     }
   }
